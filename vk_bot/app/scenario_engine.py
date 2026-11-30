@@ -35,6 +35,7 @@ with open(SCENARIO_PATH, "r", encoding="utf-8") as f:
 THANK_YOU_PACKS = {
     "collectorspack_thankyoucollectors": ("advertising_collectors_materials", "thankyoucollectors"),
     "mfcpack_thankyoumfc": ("advertising_mfc_materials", "thankyoumfc"),
+    "bailiffspack_thankyoubailiffs": ("advertising_bailiffs_materials", "thankyoubailiffs"),
 }
 shared_blocks = SCENARIO["blocks"]
 if SCENARIO_PATH != SHARED_SCENARIO_PATH:

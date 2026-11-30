@@ -34,6 +34,7 @@ DEEPLINK_BLOCKS = {
     "lawyerchecklist": "advertising_consultation_checklist",
     "collectorspack": "advertising_collectors_materials",
     "mfcpack": "advertising_mfc_materials",
+    "bailiffspack": "advertising_bailiffs_materials",
     "consultation": "consultation",
     "chat": "stub_chat",
     "pristavi": "stub_bailiffs",
