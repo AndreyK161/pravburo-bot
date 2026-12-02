@@ -1,8 +1,11 @@
+import json
+
 from aiogram import Bot, Dispatcher, F
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandObject
 from aiogram.types import CallbackQuery, ChatMemberUpdated, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
+from marketing_links import parse_marketing_start, resolve_marketing_start
 from antispam import AntiSpamMiddleware
 from config import TAG_CONSULTATION_STARTED
 from bitrix import send_referral_to_bitrix
@@ -53,6 +56,9 @@ def parse_deeplink(args: str | None) -> tuple[str | None, str | None, str | None
     """Возвращает (block_id, utm_source, utm_campaign) из command.args."""
     if not args:
         return None, None, None
+    attribution = parse_marketing_start(args)
+    if attribution is not None:
+        return None, attribution["utm_source"], attribution["utm_campaign"]
     parts = args.split("_")
     block_id = DEEPLINK_BLOCKS.get(parts[0])
     if block_id is None:
@@ -103,9 +109,17 @@ async def command_start_handler(message: Message, bot: Bot, command: CommandObje
     # command.args — это то, что стоит после /start (метка из ссылки вида
     # t.me/tg_bot?start=kollektory_vk_1). При повторных заходах не перезаписывается.
     target_block_id, utm_source, utm_campaign = parse_deeplink(command.args)
+    source = command.args
+    attribution = await resolve_marketing_start(source)
+    if attribution is not None:
+        target_block_id = None
+        utm_source = attribution["utm_source"]
+        utm_campaign = attribution["utm_campaign"]
+        if source.startswith("startref_"):
+            source = json.dumps(attribution, ensure_ascii=False, separators=(",", ":"))
     await upsert_user(
         message.from_user.id, message.chat.id, message.from_user.username,
-        command.args, utm_source, utm_campaign,
+        source, utm_source, utm_campaign,
     )
     await set_tag_by_name_if_untagged(message.from_user.id, TAG_CONSULTATION_STARTED)
 

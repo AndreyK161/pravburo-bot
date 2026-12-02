@@ -1,0 +1,49 @@
+import json
+import unittest
+from unittest.mock import patch
+from urllib.error import URLError
+
+from marketing_links import parse_marketing_start, resolve_marketing_start
+
+
+class MarketingLinksTests(unittest.IsolatedAsyncioTestCase):
+    async def test_source_medium_campaign_and_optional_tags(self):
+        for payload, content, term in (
+            ("start_tiktok-old_organic_moderation", "", ""),
+            ("start_youtube_social_video_clip_keyword", "clip", "keyword"),
+            ("start_youtube_social_video__keyword", "", "keyword"),
+        ):
+            with self.subTest(payload=payload):
+                parsed = await resolve_marketing_start(payload)
+                self.assertEqual(parsed["utm_source"], payload.split("_")[1])
+                self.assertEqual(parsed["utm_medium"], payload.split("_")[2])
+                self.assertEqual(parsed["utm_campaign"], payload.split("_")[3])
+                self.assertEqual(parsed["utm_content"], content)
+                self.assertEqual(parsed["utm_term"], term)
+
+    async def test_unmarked_and_legacy_links_are_not_interpreted_as_marketing_start(self):
+        for payload in (None, "start", "YDX-DIRECT", "banki_vk_campaign", "startref_bad", "start_vk"):
+            self.assertIsNone(await resolve_marketing_start(payload))
+
+    async def test_long_tags_are_loaded_by_reference(self):
+        metadata = {
+            "utm_source": "a" * 100, "utm_medium": "organic",
+            "utm_campaign": "b" * 100, "utm_content": "clip", "utm_term": "",
+        }
+        with patch("marketing_links.urlopen") as request:
+            request.return_value.__enter__.return_value.read.return_value = json.dumps(metadata).encode()
+            self.assertEqual(await resolve_marketing_start("startref_42"), metadata)
+            request.assert_called_once_with("https://prav-buro.ru/go/bot-metadata/42", timeout=5)
+
+    async def test_failed_or_invalid_lookup_falls_back_to_original_source(self):
+        with patch("marketing_links.urlopen", side_effect=URLError("offline")):
+            with self.assertLogs("marketing_links", level="WARNING"):
+                self.assertIsNone(await resolve_marketing_start("startref_42"))
+        with patch("marketing_links.urlopen") as request:
+            request.return_value.__enter__.return_value.read.return_value = b'{"utm_source":42}'
+            with self.assertLogs("marketing_links", level="WARNING"):
+                self.assertIsNone(await resolve_marketing_start("startref_42"))
+
+
+if __name__ == "__main__":
+    unittest.main()
