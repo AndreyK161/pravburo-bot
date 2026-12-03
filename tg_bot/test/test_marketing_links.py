@@ -7,6 +7,27 @@ from marketing_links import parse_marketing_start, resolve_marketing_start
 
 
 class MarketingLinksTests(unittest.IsolatedAsyncioTestCase):
+    async def test_targeted_link_keeps_all_tags_and_destination(self):
+        metadata = {
+            "utm_source": "vk", "utm_medium": "cpc", "utm_campaign": "campaign",
+            "utm_content": "creative", "utm_term": "keyword", "bot_block": "referral",
+        }
+        with patch("marketing_links.urlopen") as request:
+            request.return_value.__enter__.return_value.read.return_value = json.dumps(metadata).encode()
+            self.assertEqual(await resolve_marketing_start("blockref_42"), metadata)
+            normal = await resolve_marketing_start("startref_42")
+            self.assertNotIn("bot_block", normal)
+            self.assertEqual(normal["utm_term"], "keyword")
+
+    async def test_unknown_destination_is_ignored(self):
+        metadata = {
+            "utm_source": "vk", "utm_medium": "cpc", "utm_campaign": "campaign",
+            "utm_content": "", "utm_term": "", "bot_block": "unknown",
+        }
+        with patch("marketing_links.urlopen") as request:
+            request.return_value.__enter__.return_value.read.return_value = json.dumps(metadata).encode()
+            self.assertNotIn("bot_block", await resolve_marketing_start("blockref_42"))
+
     async def test_source_medium_campaign_and_optional_tags(self):
         for payload, content, term in (
             ("start_tiktok-old_organic_moderation", "", ""),

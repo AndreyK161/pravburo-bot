@@ -3,7 +3,10 @@ import json
 from aiogram import Bot, Dispatcher, F
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandObject
-from aiogram.types import CallbackQuery, ChatMemberUpdated, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import (
+    CallbackQuery, ChatMemberUpdated, InlineKeyboardButton, InlineKeyboardMarkup,
+    KeyboardButton, Message, ReplyKeyboardMarkup,
+)
 
 from marketing_links import parse_marketing_start, resolve_marketing_start
 from antispam import AntiSpamMiddleware
@@ -26,6 +29,12 @@ from state import AWAITING_INPUT, LAST_BOT_MESSAGE, PENDING_DEEPLINK, USER_DATA,
 from validators import VALIDATORS, parse_contact, parse_referral_contact, validate_name
 
 dp = Dispatcher()
+CONSULTATION_BUTTON_TEXT = "Записаться на консультацию"
+CONSULTATION_KEYBOARD = ReplyKeyboardMarkup(
+    keyboard=[[KeyboardButton(text=CONSULTATION_BUTTON_TEXT)]],
+    resize_keyboard=True,
+    is_persistent=True,
+)
 
 # Диплинки вида t.me/<bot>?start=<блок>_<источник>_<крео>, например
 # "kollektory_vk_1" или "mfc_ydxdirect_3" — открывают сразу нужный раздел
@@ -39,6 +48,7 @@ DEEPLINK_BLOCKS = {
     "mfcpack": "advertising_mfc_materials",
     "bailiffspack": "advertising_bailiffs_materials",
     "consultation": "consultation",
+    "referral": "referral_program",
     "chat": "stub_chat",
     "pristavi": "stub_bailiffs",
     "kollektory": "stub_collectors",
@@ -112,10 +122,10 @@ async def command_start_handler(message: Message, bot: Bot, command: CommandObje
     source = command.args
     attribution = await resolve_marketing_start(source)
     if attribution is not None:
-        target_block_id = None
+        target_block_id = DEEPLINK_BLOCKS.get(attribution.get("bot_block"))
         utm_source = attribution["utm_source"]
         utm_campaign = attribution["utm_campaign"]
-        if source.startswith("startref_"):
+        if source.startswith(("startref_", "blockref_")):
             source = json.dumps(attribution, ensure_ascii=False, separators=(",", ":"))
     await upsert_user(
         message.from_user.id, message.chat.id, message.from_user.username,
@@ -137,6 +147,19 @@ async def command_start_handler(message: Message, bot: Bot, command: CommandObje
         start_block_id = await gate_next_block(bot, message.from_user.id, SCENARIO["start"])
 
     await render_block(bot, message.chat.id, message.from_user.id, start_block_id, replace=False)
+    await bot.send_message(
+        message.chat.id,
+        "Бесплатная консультация юриста — по кнопке под полем ввода.",
+        reply_markup=CONSULTATION_KEYBOARD,
+    )
+
+
+@dp.message(F.text == CONSULTATION_BUTTON_TEXT)
+async def consultation_menu_handler(message: Message, bot: Bot) -> None:
+    await mark_active(message.from_user.id)
+    AWAITING_INPUT.pop(message.from_user.id, None)
+    next_block_id = await gate_next_block(bot, message.from_user.id, "consultation")
+    await render_block(bot, message.chat.id, message.from_user.id, next_block_id, replace=False)
 
 
 # Новый сценарий хранит согласие отдельно по bot_id и версии сценария.

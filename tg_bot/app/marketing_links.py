@@ -8,6 +8,7 @@ from urllib.request import urlopen
 
 logger = logging.getLogger(__name__)
 FIELDS = ("utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term")
+BOT_BLOCKS = {"consultation", "referral", "bailiffspack", "collectorspack", "mfcpack", "lawyerchecklist"}
 METADATA_URL = "https://prav-buro.ru/go/bot-metadata/"
 
 
@@ -28,18 +29,25 @@ def _fetch_metadata(link_id: str) -> dict[str, str]:
         metadata = json.loads(response.read(65536))
     if not isinstance(metadata, dict) or not all(isinstance(metadata.get(key), str) for key in FIELDS):
         raise ValueError("Invalid marketing metadata")
-    return {key: metadata[key] for key in FIELDS}
+    result = {key: metadata[key] for key in FIELDS}
+    block = metadata.get("bot_block")
+    if isinstance(block, str) and block in BOT_BLOCKS:
+        result["bot_block"] = block
+    return result
 
 
 async def resolve_marketing_start(args: str | None) -> dict[str, str] | None:
     direct = parse_marketing_start(args)
     if direct is not None:
         return direct
-    if not args or not re.fullmatch(r"startref_[1-9][0-9]*", args):
+    if not args or not re.fullmatch(r"(?:startref|blockref)_[1-9][0-9]*", args):
         return None
-    link_id = args.removeprefix("startref_")
+    link_id = args.split("_", 1)[1]
     try:
-        return await asyncio.to_thread(_fetch_metadata, link_id)
+        metadata = await asyncio.to_thread(_fetch_metadata, link_id)
+        if args.startswith("startref_"):
+            metadata.pop("bot_block", None)
+        return metadata
     except (URLError, OSError, ValueError):
         # The original reference remains in source if the lookup is unavailable.
         logger.warning("Could not resolve marketing link %s", link_id)
