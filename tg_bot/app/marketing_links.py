@@ -8,7 +8,10 @@ from urllib.request import urlopen
 
 logger = logging.getLogger(__name__)
 FIELDS = ("utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term")
-BOT_BLOCKS = {"consultation", "referral", "bailiffspack", "collectorspack", "mfcpack", "lawyerchecklist"}
+BOT_BLOCKS = {
+    "consultation", "referral", "bailiffspack", "collectorspack",
+    "mfcpack", "lawyerchecklist", "microloans",
+}
 METADATA_URL = "https://prav-buro.ru/go/bot-metadata/"
 
 

@@ -47,6 +47,7 @@ DEEPLINK_BLOCKS = {
     "collectorspack": "advertising_collectors_materials",
     "mfcpack": "advertising_mfc_materials",
     "bailiffspack": "advertising_bailiffs_materials",
+    "microloans": "advertising_microloans_materials",
     "consultation": "consultation",
     "referral": "referral_program",
     "chat": "stub_chat",

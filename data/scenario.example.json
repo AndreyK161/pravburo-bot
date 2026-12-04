@@ -1879,6 +1879,32 @@
       "auto_next": "advertising_mfc_main_delay",
       "auto_next_delay": 0,
       "name": "Реклама: заявления по приставам со страницы «Спасибо»"
+    },
+    "advertising_microloans_materials": {
+      "type": "document",
+      "file": "Zasita_ot_mikrozajmov.pdf",
+      "display_filename": "Защита от микрозаймов.pdf",
+      "send_as_document": true,
+      "text": "",
+      "buttons": [],
+      "auto_next": "advertising_microloans_video",
+      "auto_next_delay": 0,
+      "name": "Реклама: защита от микрозаймов — PDF"
+    },
+    "advertising_microloans_video": {
+      "type": "message",
+      "text": "Если у вас есть микрозайм это видео обязательно к просмотру. Микрофинансовые организации действуют по четким сценариям: звонки, давление, угрозы, передача долга коллекторам, суд. Но далеко не все, чем вас пугают МФО, законно\n\nhttps://youtu.be/yDWNN3j6N8Y",
+      "buttons": [],
+      "auto_next": "advertising_microloans_main_delay",
+      "auto_next_delay": 0,
+      "name": "Реклама: защита от микрозаймов — видео"
+    },
+    "advertising_microloans_main_delay": {
+      "type": "delay",
+      "seconds": 86400,
+      "always": true,
+      "next": "welcome",
+      "name": "Реклама: основная воронка через сутки после материалов по микрозаймам"
     }
   }
 }

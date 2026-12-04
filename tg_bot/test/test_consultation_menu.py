@@ -29,7 +29,7 @@ class ConsultationMenuTests(unittest.IsolatedAsyncioTestCase):
             from_user=SimpleNamespace(id=7, username="tester"),
             chat=SimpleNamespace(id=8),
         )
-        for key in ("consultation", "referral", "bailiffspack", "collectorspack", "mfcpack", "lawyerchecklist"):
+        for key in ("consultation", "referral", "bailiffspack", "collectorspack", "mfcpack", "lawyerchecklist", "microloans"):
             with self.subTest(key=key), ExitStack() as stack:
                 mocks = {
                     name: stack.enter_context(patch(f"handlers.{name}", new_callable=AsyncMock))
