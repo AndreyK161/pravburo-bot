@@ -160,6 +160,20 @@ function editorToTelegramHtml() {
 }
 
 const broadcastImageInput = document.getElementById("broadcastImage");
+const broadcastButtons = document.getElementById("broadcastButtons");
+document.getElementById("broadcastAddButton").addEventListener("click", () => {
+  const row = document.createElement("div");
+  row.dataset.broadcastButton = "";
+  row.className = "flex flex-wrap items-center gap-2";
+  row.innerHTML = `
+    <input data-button-text type="text" aria-label="Текст кнопки" placeholder="Текст кнопки" class="border rounded-md px-2 py-1.5 text-sm flex-1 min-w-40">
+    <input data-button-url type="url" aria-label="Ссылка кнопки" placeholder="https://..." class="border rounded-md px-2 py-1.5 text-sm flex-1 min-w-40">
+    <button data-button-remove type="button" aria-label="Удалить кнопку" class="border rounded-md px-2 py-1.5 text-sm">Удалить</button>
+  `;
+  row.querySelector("[data-button-remove]").addEventListener("click", () => row.remove());
+  broadcastButtons.append(row);
+  row.querySelector("[data-button-text]").focus();
+});
 const broadcastImagePreview = document.getElementById("broadcastImagePreview");
 broadcastImageInput.addEventListener("change", () => {
   const file = broadcastImageInput.files[0];
@@ -185,6 +199,11 @@ function buildBroadcastFormData() {
   formData.append("send_tg", sendTg);
   formData.append("send_vk", sendVk);
   if (imageFile) formData.append("image", imageFile);
+  const buttons = Array.from(broadcastButtons.children).map((row) => ({
+    text: row.querySelector("[data-button-text]").value.trim(),
+    url: row.querySelector("[data-button-url]").value.trim(),
+  })).filter((button) => button.text || button.url);
+  formData.append("buttons", JSON.stringify(buttons));
   return { text, tagId, sendTg, sendVk, formData };
 }
 
@@ -202,6 +221,7 @@ function platformsLabelFor(sendTg, sendVk) {
 
 function clearBroadcastForm() {
   editor.innerHTML = "";
+  broadcastButtons.replaceChildren();
   broadcastImageInput.value = "";
   broadcastImagePreview.classList.add("hidden");
   broadcastImagePreview.src = "";

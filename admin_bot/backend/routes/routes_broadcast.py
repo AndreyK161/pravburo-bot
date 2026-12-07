@@ -1,17 +1,20 @@
 import asyncio
 import html
+import json
 import random
 import re
 import traceback
 import uuid
 from datetime import datetime, timezone
 from typing import Awaitable, Callable
+from urllib.parse import urlsplit
 
 from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter, TelegramAPIError
-from aiogram.types import BufferedInputFile
+from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from vkbottle.exception_factory import VKAPIError
 from vkbottle.tools import PhotoMessageUploader
+from vkbottle import Keyboard, OpenLink
 
 import bot_client
 import database
@@ -63,6 +66,33 @@ def html_to_vk_text(text: str) -> str:
 BROADCASTS: dict[str, dict] = {}
 
 
+def _parse_broadcast_buttons(value: str, send_vk: bool = False) -> list[dict[str, str]]:
+    try:
+        buttons = json.loads(value)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Некорректный список кнопок")
+    if not isinstance(buttons, list):
+        raise HTTPException(status_code=422, detail="Кнопки должны быть списком")
+    if send_vk and len(buttons) > 30:
+        raise HTTPException(status_code=422, detail="Для ВК можно добавить не больше 30 кнопок")
+    result = []
+    for button in buttons:
+        if not isinstance(button, dict):
+            raise HTTPException(status_code=422, detail="Укажите текст и ссылку для каждой кнопки")
+        text, url = button.get("text"), button.get("url")
+        if not isinstance(text, str) or not isinstance(url, str) or not text.strip() or not url.strip():
+            raise HTTPException(status_code=422, detail="Укажите текст и ссылку для каждой кнопки")
+        try:
+            parsed = urlsplit(url.strip())
+            valid_url = parsed.scheme in ("http", "https") and bool(parsed.hostname)
+        except ValueError:
+            valid_url = False
+        if not valid_url:
+            raise HTTPException(status_code=422, detail="Ссылка кнопки должна начинаться с http:// или https://")
+        result.append({"text": text.strip(), "url": url.strip()})
+    return result
+
+
 async def _parse_broadcast_input(
     text: str,
     tag_id: str,
@@ -104,7 +134,9 @@ async def start_broadcast(
     send_tg: bool = Form(True),
     send_vk: bool = Form(False),
     image: UploadFile | None = File(None),
+    buttons: str = Form("[]"),
 ):
+    button_list = _parse_broadcast_buttons(buttons, send_vk)
     text, tag_id_value, send_tg, send_vk, image_bytes, image_filename = await _parse_broadcast_input(
         text, tag_id, send_tg, send_vk, image
     )
@@ -129,7 +161,9 @@ async def start_broadcast(
     async def on_done() -> None:
         progress["done"] = True
 
-    asyncio.create_task(_run_broadcast(recipients, text, image_bytes, image_filename, on_progress, on_done))
+    asyncio.create_task(_run_broadcast(
+        recipients, text, image_bytes, image_filename, on_progress, on_done, buttons=button_list
+    ))
 
     return {"broadcast_id": broadcast_id, "total": len(recipients)}
 
@@ -159,6 +193,8 @@ async def _run_broadcast(
     image_filename: str | None,
     on_progress: Callable[[int, int, int], Awaitable[None]],
     on_done: Callable[[], Awaitable[None]],
+    *,
+    buttons: list[dict[str, str]] | None = None,
 ) -> None:
     if not recipients:
         await on_done()
@@ -169,6 +205,20 @@ async def _run_broadcast(
     failed = 0
 
     vk_text = html_to_vk_text(text)
+    tg_keyboard = None
+    vk_keyboard = None
+    if buttons:
+        tg_keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text=button["text"], url=button["url"])] for button in buttons
+        ])
+        if any(platform == "vk" for platform, _, _ in recipients):
+            keyboard = Keyboard(inline=True)
+            per_row = max(1, (len(buttons) + 5) // 6)
+            for index, button in enumerate(buttons):
+                if index and index % per_row == 0:
+                    keyboard.row()
+                keyboard.add(OpenLink(label=button["text"], link=button["url"]))
+            vk_keyboard = keyboard.get_json()
 
     # Загружаем картинку в Telegram/VK один раз, дальше рассылаем по её file_id/
     # attachment-строке — иначе на каждого из тысяч получателей заново гнали бы те же байты.
@@ -189,15 +239,19 @@ async def _run_broadcast(
         nonlocal photo_file_id
         if image_bytes is not None:
             photo = photo_file_id or BufferedInputFile(image_bytes, filename=image_filename)
-            message = await bot_client.bot.send_photo(chat_id, photo=photo, caption=text, parse_mode="HTML")
+            message = await bot_client.bot.send_photo(
+                chat_id, photo=photo, caption=text, parse_mode="HTML", reply_markup=tg_keyboard
+            )
             if photo_file_id is None:
                 photo_file_id = message.photo[-1].file_id
         else:
-            await bot_client.bot.send_message(chat_id, text, parse_mode="HTML")
+            await bot_client.bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=tg_keyboard)
 
     async def send_one_vk(chat_id: int) -> None:
         nonlocal vk_photo_attachment
         kwargs = {"peer_id": chat_id, "message": vk_text, "random_id": random.getrandbits(31)}
+        if vk_keyboard is not None:
+            kwargs["keyboard"] = vk_keyboard
         if image_bytes is not None:
             if vk_photo_attachment is None:
                 vk_photo_attachment = await PhotoMessageUploader(bot_client.vk_api).upload(
@@ -272,7 +326,9 @@ async def schedule_broadcast(
     send_vk: bool = Form(False),
     scheduled_at: str = Form(...),
     image: UploadFile | None = File(None),
+    buttons: str = Form("[]"),
 ):
+    button_list = _parse_broadcast_buttons(buttons, send_vk)
     text, tag_id_value, send_tg, send_vk, image_bytes, image_filename = await _parse_broadcast_input(
         text, tag_id, send_tg, send_vk, image
     )
@@ -291,10 +347,11 @@ async def schedule_broadcast(
         await conn.execute(
             """
             INSERT INTO scheduled_broadcasts
-                (id, text, tag_id, send_tg, send_vk, image_bytes, image_filename, scheduled_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                (id, text, tag_id, send_tg, send_vk, image_bytes, image_filename, scheduled_at, buttons)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
             """,
             broadcast_id, text, tag_id_value, send_tg, send_vk, image_bytes, image_filename, scheduled_at_value,
+            json.dumps(button_list, ensure_ascii=False),
         )
 
     return {"id": str(broadcast_id)}
@@ -358,7 +415,7 @@ async def check_due_broadcasts() -> None:
 async def _send_scheduled_broadcast(broadcast_id: uuid.UUID) -> None:
     async with database.DB_POOL.acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT text, tag_id, send_tg, send_vk, image_bytes, image_filename "
+            "SELECT text, tag_id, send_tg, send_vk, image_bytes, image_filename, buttons "
             "FROM scheduled_broadcasts WHERE id = $1",
             broadcast_id,
         )
@@ -383,4 +440,10 @@ async def _send_scheduled_broadcast(broadcast_id: uuid.UUID) -> None:
                 "UPDATE scheduled_broadcasts SET status = 'done' WHERE id = $1", broadcast_id
             )
 
-    await _run_broadcast(recipients, row["text"], row["image_bytes"], row["image_filename"], on_progress, on_done)
+    buttons = row["buttons"]
+    if isinstance(buttons, str):
+        buttons = json.loads(buttons)
+    await _run_broadcast(
+        recipients, row["text"], row["image_bytes"], row["image_filename"], on_progress, on_done,
+        buttons=buttons,
+    )

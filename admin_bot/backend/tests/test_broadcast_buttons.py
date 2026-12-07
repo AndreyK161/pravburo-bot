@@ -1,0 +1,96 @@
+import json
+import unittest
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from fastapi import HTTPException
+
+from routes import routes_broadcast as broadcast
+
+
+BUTTONS = [{"text": "❗️Скачать антиколлекторский набор", "url": "https://prav-buro.ru/go?source=gl5rcbw"}]
+
+
+def database_pool(conn):
+    context = AsyncMock()
+    context.__aenter__.return_value = conn
+    pool = MagicMock()
+    pool.acquire.return_value = context
+    return pool
+
+
+class BroadcastButtonTests(unittest.IsolatedAsyncioTestCase):
+    def test_buttons_validate_before_sending(self):
+        self.assertEqual(broadcast._parse_broadcast_buttons(json.dumps(BUTTONS)), BUTTONS)
+        self.assertEqual(broadcast._parse_broadcast_buttons("[]"), [])
+        for value in ("bad json", "{}", '[{"text":"Missing URL"}]', '[{"text":"Bad","url":"javascript:alert(1)"}]'):
+            with self.subTest(value=value), self.assertRaises(HTTPException):
+                broadcast._parse_broadcast_buttons(value)
+
+    async def test_telegram_button_is_attached_to_photo_and_text(self):
+        for image in (None, b"photo"):
+            with self.subTest(image=image):
+                bot = AsyncMock()
+                bot.send_photo.return_value = SimpleNamespace(photo=[SimpleNamespace(file_id="cached-photo")])
+                progress, done = AsyncMock(), AsyncMock()
+                with patch.object(broadcast.bot_client, "bot", bot):
+                    await broadcast._run_broadcast(
+                        [("tg", 7, 8)], "<b>Текст</b>", image, "photo.jpg",
+                        progress, done, buttons=BUTTONS,
+                    )
+                call = bot.send_photo.call_args if image else bot.send_message.call_args
+                button = call.kwargs["reply_markup"].inline_keyboard[0][0]
+                self.assertEqual(button.text, BUTTONS[0]["text"])
+                self.assertEqual(button.url, BUTTONS[0]["url"])
+                progress.assert_awaited_once_with(1, 0, 0)
+                done.assert_awaited_once()
+
+    async def test_vk_uses_link_button(self):
+        api = SimpleNamespace(messages=SimpleNamespace(send=AsyncMock()))
+        with patch.object(broadcast.bot_client, "vk_api", api):
+            await broadcast._run_broadcast(
+                [("vk", 7, 8)], "Текст", None, None, AsyncMock(), AsyncMock(), buttons=BUTTONS,
+            )
+        action = json.loads(api.messages.send.call_args.kwargs["keyboard"])["buttons"][0][0]["action"]
+        self.assertEqual(action["type"], "open_link")
+        self.assertEqual(action["link"], BUTTONS[0]["url"])
+        self.assertEqual(action["label"], BUTTONS[0]["text"])
+
+    async def test_schedule_persists_buttons_image_and_time(self):
+        conn = AsyncMock()
+        image = SimpleNamespace(
+            filename="photo.jpg", content_type="image/jpeg", read=AsyncMock(return_value=b"photo")
+        )
+        scheduled_at = datetime.now(timezone.utc) + timedelta(hours=1)
+        with patch.object(broadcast.database, "DB_POOL", database_pool(conn)):
+            await broadcast.schedule_broadcast(
+                text="Текст", tag_id="", send_tg=True, send_vk=False,
+                scheduled_at=scheduled_at.isoformat(), image=image, buttons=json.dumps(BUTTONS),
+            )
+        args = conn.execute.call_args.args
+        self.assertIn("buttons", args[0])
+        self.assertEqual(args[6], b"photo")
+        self.assertEqual(args[8], scheduled_at)
+        self.assertEqual(json.loads(args[9]), BUTTONS)
+
+    async def test_scheduled_delivery_restores_buttons_and_handles_old_broadcasts(self):
+        for stored in (json.dumps(BUTTONS), BUTTONS, "[]"):
+            with self.subTest(stored=stored):
+                conn = AsyncMock()
+                conn.fetchrow.return_value = {
+                    "text": "Текст", "tag_id": None, "send_tg": True, "send_vk": False,
+                    "image_bytes": b"photo", "image_filename": "photo.jpg", "buttons": stored,
+                }
+                with (
+                    patch.object(broadcast.database, "DB_POOL", database_pool(conn)),
+                    patch.object(broadcast, "_fetch_recipients", AsyncMock(return_value=[("tg", 7, 8)])),
+                    patch.object(broadcast, "_run_broadcast", AsyncMock()) as run,
+                ):
+                    await broadcast._send_scheduled_broadcast("test-id")
+                expected = json.loads(stored) if isinstance(stored, str) else stored
+                self.assertEqual(run.call_args.kwargs["buttons"], expected)
+
+
+if __name__ == "__main__":
+    unittest.main()
