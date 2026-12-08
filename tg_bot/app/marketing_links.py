@@ -19,12 +19,15 @@ def parse_marketing_start(args: str | None) -> dict[str, str] | None:
     if not args:
         return None
     parts = args.split("_")
-    if parts[0] != "start" or not 4 <= len(parts) <= 6:
+    if parts[0] not in {"start", *BOT_BLOCKS} or not 4 <= len(parts) <= 6:
         return None
     values = parts[1:] + [""] * (6 - len(parts))
     if not all(values[:3]) or not all(re.fullmatch(r"[A-Za-z0-9-]*", value) for value in values):
         return None
-    return dict(zip(FIELDS, values))
+    metadata = dict(zip(FIELDS, values))
+    if parts[0] in BOT_BLOCKS:
+        metadata["bot_block"] = parts[0]
+    return metadata
 
 
 def _fetch_metadata(link_id: str) -> dict[str, str]:

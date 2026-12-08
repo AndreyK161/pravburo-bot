@@ -19,6 +19,20 @@ class MarketingLinksTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("bot_block", normal)
             self.assertEqual(normal["utm_term"], "keyword")
 
+    async def test_readable_selected_destinations_keep_campaign_position(self):
+        for block in ("collectorspack", "consultation", "referral", "bailiffspack", "mfcpack", "lawyerchecklist", "microloans"):
+            for suffix in ("", "_creative_keyword", "__keyword"):
+                payload = f"{block}_vk_social_anticollektor{suffix}"
+                with self.subTest(payload=payload), patch("marketing_links.urlopen") as request:
+                    metadata = await resolve_marketing_start(payload)
+                    self.assertEqual(metadata["bot_block"], block)
+                    self.assertEqual(metadata["utm_source"], "vk")
+                    self.assertEqual(metadata["utm_medium"], "social")
+                    self.assertEqual(metadata["utm_campaign"], "anticollektor")
+                    self.assertEqual(metadata["utm_term"], "keyword" if suffix else "")
+                    request.assert_not_called()
+        self.assertIsNone(parse_marketing_start("collectorspack_vk_legacycampaign"))
+
     async def test_unknown_destination_is_ignored(self):
         metadata = {
             "utm_source": "vk", "utm_medium": "cpc", "utm_campaign": "campaign",

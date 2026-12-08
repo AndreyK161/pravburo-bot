@@ -69,7 +69,7 @@ def parse_deeplink(args: str | None) -> tuple[str | None, str | None, str | None
         return None, None, None
     attribution = parse_marketing_start(args)
     if attribution is not None:
-        return None, attribution["utm_source"], attribution["utm_campaign"]
+        return DEEPLINK_BLOCKS.get(attribution.get("bot_block")), attribution["utm_source"], attribution["utm_campaign"]
     parts = args.split("_")
     block_id = DEEPLINK_BLOCKS.get(parts[0])
     if block_id is None:
