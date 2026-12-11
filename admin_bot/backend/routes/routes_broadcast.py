@@ -6,6 +6,7 @@ import re
 import traceback
 import uuid
 from datetime import datetime, timezone
+from html.parser import HTMLParser
 from typing import Awaitable, Callable
 from urllib.parse import urlsplit
 
@@ -93,6 +94,24 @@ def _parse_broadcast_buttons(value: str, send_vk: bool = False) -> list[dict[str
     return result
 
 
+class _TelegramTextParser(HTMLParser):
+    """Count decoded message text, excluding formatting tags and link targets."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+
+    def handle_data(self, data: str):
+        self.parts.append(data)
+
+
+def telegram_text_length(text: str) -> int:
+    parser = _TelegramTextParser()
+    parser.feed(text)
+    parser.close()
+    return len("".join(parser.parts))
+
+
 async def _parse_broadcast_input(
     text: str,
     tag_id: str,
@@ -113,12 +132,13 @@ async def _parse_broadcast_input(
     if image is not None and image.filename:
         if image.content_type not in ALLOWED_IMAGE_TYPES:
             raise HTTPException(status_code=422, detail="Изображение должно быть JPEG, PNG или WEBP")
-        if send_tg and len(text) > MAX_PHOTO_CAPTION_LENGTH:
+        caption_length = telegram_text_length(text) if send_tg else 0
+        if send_tg and caption_length > MAX_PHOTO_CAPTION_LENGTH:
             raise HTTPException(
                 status_code=422,
                 detail=(
                     f"С изображением текст не может быть длиннее {MAX_PHOTO_CAPTION_LENGTH} символов "
-                    f"(сейчас {len(text)}) — так ограничивает Telegram"
+                    f"(сейчас {caption_length}, без HTML-разметки) — так ограничивает Telegram"
                 ),
             )
         image_bytes = await image.read()
