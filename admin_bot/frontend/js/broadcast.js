@@ -50,6 +50,33 @@ document.getElementById("broadcastStrikeBtn").addEventListener("click", () => {
   document.execCommand("strikeThrough");
 });
 
+const quoteButton = document.getElementById("broadcastQuoteBtn");
+function quoteAt(node) {
+  const element = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+  const quote = element?.closest("blockquote");
+  return quote && editor.contains(quote) ? quote : null;
+}
+// Keep the selection in the editor when the toolbar receives a mouse click.
+quoteButton.addEventListener("mousedown", (event) => event.preventDefault());
+quoteButton.addEventListener("click", () => {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount) return;
+  const range = selection.getRangeAt(0);
+  if (!editor.contains(range.startContainer) || !editor.contains(range.endContainer)) {
+    showToast("Выделите абзац или поставьте курсор в текст рассылки");
+    return;
+  }
+  const quote = quoteAt(range.startContainer);
+  const remove = quote && quote === quoteAt(range.endContainer);
+  editor.focus();
+  document.execCommand("formatBlock", false, remove ? "div" : "blockquote");
+  quoteButton.setAttribute("aria-pressed", String(!remove));
+});
+document.addEventListener("selectionchange", () => {
+  const selection = window.getSelection();
+  quoteButton.setAttribute("aria-pressed", String(!!quoteAt(selection?.anchorNode)));
+});
+
 document.getElementById("broadcastLinkBtn").addEventListener("click", async () => {
   const activeSelection = window.getSelection();
   const hasRangeInEditor = activeSelection && activeSelection.rangeCount > 0 && editor.contains(activeSelection.anchorNode);
@@ -127,12 +154,23 @@ function escapeForTelegram(text) {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-function serializeNode(node) {
+function serializeNode(node, insideQuote = false) {
   if (node.nodeType === Node.TEXT_NODE) return escapeForTelegram(node.textContent);
   if (node.nodeType !== Node.ELEMENT_NODE) return "";
   if (node.tagName === "BR") return "\n";
 
-  const inner = Array.from(node.childNodes).map(serializeNode).join("");
+  const isQuote = node.tagName === "BLOCKQUOTE";
+  const inner = Array.from(node.childNodes)
+    .map((child) => serializeNode(child, insideQuote || isQuote)).join("");
+  if (isQuote) {
+    // Telegram does not allow nested quote entities. Preserve their text instead.
+    if (insideQuote) return `\n${inner}\n`;
+    const content = inner.replace(/^\n+|\n+$/g, "");
+    return content.trim() ? `\n<blockquote>${content}</blockquote>\n` : "";
+  }
+  if (insideQuote && ["PRE", "CODE"].includes(node.tagName)) {
+    return node.tagName === "PRE" ? `${inner}\n` : inner;
+  }
 
   if (node.tagName === "A") {
     const href = node.getAttribute("href");
@@ -151,9 +189,9 @@ function serializeNode(node) {
   return ["DIV", "P"].includes(node.tagName) ? `${inner}\n` : inner;
 }
 
-function editorToTelegramHtml() {
+export function editorToTelegramHtml() {
   return Array.from(editor.childNodes)
-    .map(serializeNode)
+    .map((node) => serializeNode(node))
     .join("")
     .replace(/\n{3,}/g, "\n\n")
     .trim();

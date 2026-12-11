@@ -265,17 +265,19 @@
 
       <div>
         <label class="text-sm text-gray-600 block mb-1">Текст сообщения:</label>
-        <div class="flex items-center gap-2 mb-1">
+        <div class="flex flex-wrap items-center gap-2 mb-1">
           <button type="button" id="broadcastBoldBtn" class="border rounded-md px-2.5 py-1 text-sm font-bold" title="Жирный (Ctrl+B)">Ж</button>
           <button type="button" id="broadcastItalicBtn" class="border rounded-md px-2.5 py-1 text-sm italic" title="Курсив (Ctrl+I)">К</button>
           <button type="button" id="broadcastUnderlineBtn" class="border rounded-md px-2.5 py-1 text-sm underline" title="Подчёркнутый (Ctrl+U)">Ч</button>
           <button type="button" id="broadcastStrikeBtn" class="border rounded-md px-2.5 py-1 text-sm line-through" title="Зачёркнутый">S</button>
+          <button type="button" id="broadcastQuoteBtn" class="border rounded-md px-2.5 py-1 text-sm" title="Цитата: оформить абзац или снять оформление" aria-pressed="false">❝ Цитата</button>
           <button type="button" id="broadcastLinkBtn" class="border rounded-md px-2.5 py-1 text-sm" title="Вставить ссылку">🔗</button>
         </div>
         <div id="broadcastText" contenteditable="true" data-placeholder="Текст рассылки..."
              class="broadcast-editor border rounded-md px-2 py-1.5 text-sm w-full min-h-[120px] focus:outline-none focus:ring-1 focus:ring-gray-400"></div>
         <p class="text-xs text-gray-400 mt-1">
-          Можно вставить текст — жирный и курсив сохранятся но может не работать с тг.
+          Для цитаты выделите нужный абзац и нажмите «❝ Цитата». Повторное нажатие снимает цитирование.
+          Жирный, курсив и цитаты сохраняются при отправке в Telegram.
           Для ссылок используйте кнопку 🔗 — вставка ссылок из Telegram ненадёжна.
           В VK форматирование (жирный/курсив/ссылки) не поддерживается — текст уйдёт обычным, ссылки будут отправлены в чистом виде.
         </p>

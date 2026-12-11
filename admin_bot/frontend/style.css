@@ -194,3 +194,18 @@
   background-size: 20px 20px;
   min-height: 520px;
 }
+
+/* Telegram-style quote preview in the broadcast editor. */
+.broadcast-editor blockquote {
+  margin: 8px 0;
+  padding: 8px 12px;
+  border-left: 4px solid #22a447;
+  border-radius: 4px;
+  background: #edf7ef;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+#broadcastQuoteBtn[aria-pressed="true"] {
+  border-color: #22a447;
+  background: #edf7ef;
+}
