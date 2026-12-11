@@ -36,6 +36,8 @@ def _fetch_metadata(link_id: str) -> dict[str, str]:
     if not isinstance(metadata, dict) or not all(isinstance(metadata.get(key), str) for key in FIELDS):
         raise ValueError("Invalid marketing metadata")
     result = {key: metadata[key] for key in FIELDS}
+    if isinstance(metadata.get("click_token"), str):
+        result["click_token"] = metadata["click_token"]
     block = metadata.get("bot_block")
     if isinstance(block, str) and block in BOT_BLOCKS:
         result["bot_block"] = block
@@ -46,6 +48,16 @@ async def resolve_marketing_start(args: str | None) -> dict[str, str] | None:
     direct = parse_marketing_start(args)
     if direct is not None:
         return direct
+    if args and re.fullmatch(r"click_[a-f0-9]{32}(?:_[a-z]+)?", args):
+        try:
+            return await asyncio.to_thread(_fetch_metadata, "click/" + args[6:38])
+        except (URLError, OSError, ValueError):
+            logger.warning("Could not resolve click metadata")
+            # Keep the requested scenario even if link metadata is temporarily unavailable.
+            suffix = args[39:]
+            if suffix in BOT_BLOCKS:
+                return {**dict.fromkeys(FIELDS, ""), "bot_block": suffix}
+            return None
     if not args or not re.fullmatch(r"(?:startref|blockref)_[1-9][0-9]*", args):
         return None
     link_id = args.split("_", 1)[1]

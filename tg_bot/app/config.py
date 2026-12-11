@@ -67,3 +67,7 @@ BITRIX_SOURCE_ID_TG = getenv("BITRIX_SOURCE_ID_TG")
 ANTISPAM_WINDOW_SECONDS = 10
 ANTISPAM_MAX_EVENTS = 8
 ANTISPAM_MUTE_SECONDS = 60
+
+# Shared with the link analytics service; events remain queued if unset/offline.
+MARKETING_EVENTS_URL = getenv("MARKETING_EVENTS_URL", "https://prav-buro.ru/go/bot-events")
+MARKETING_EVENTS_TOKEN = getenv("MARKETING_EVENTS_TOKEN", "")

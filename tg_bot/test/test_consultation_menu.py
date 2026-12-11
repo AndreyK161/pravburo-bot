@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime, timezone
 from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -26,6 +27,7 @@ class ConsultationMenuTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_marketing_destinations_and_permanent_keyboard(self):
         message = SimpleNamespace(
+            message_id=42, date=datetime.now(timezone.utc),
             from_user=SimpleNamespace(id=7, username="tester"),
             chat=SimpleNamespace(id=8),
         )
@@ -57,6 +59,10 @@ class ConsultationMenuTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(markup.keyboard[0][0].text, "Записаться на консультацию")
                 source = mocks["upsert_user"].call_args.args[3]
                 self.assertIn('"utm_content":"creative"', source)
+                event = mocks["upsert_user"].call_args.kwargs["start_event"]
+                self.assertEqual(event["raw_payload"], "blockref_42")
+                self.assertEqual(event["message_id"], message.message_id)
+                self.assertEqual(event["attribution"]["bot_block"], key)
 
 
 if __name__ == "__main__":

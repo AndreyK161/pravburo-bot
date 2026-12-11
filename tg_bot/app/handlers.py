@@ -126,11 +126,14 @@ async def command_start_handler(message: Message, bot: Bot, command: CommandObje
         target_block_id = DEEPLINK_BLOCKS.get(attribution.get("bot_block"))
         utm_source = attribution["utm_source"]
         utm_campaign = attribution["utm_campaign"]
-        if source.startswith(("startref_", "blockref_")):
+        if source.startswith(("startref_", "blockref_", "click_")):
             source = json.dumps(attribution, ensure_ascii=False, separators=(",", ":"))
     await upsert_user(
         message.from_user.id, message.chat.id, message.from_user.username,
         source, utm_source, utm_campaign,
+        start_event={"bot_id": bot.id, "message_id": message.message_id,
+                     "occurred_at": message.date, "raw_payload": command.args or "",
+                     "attribution": attribution or {"utm_source": utm_source, "utm_campaign": utm_campaign}},
     )
     await set_tag_by_name_if_untagged(message.from_user.id, TAG_CONSULTATION_STARTED)
 

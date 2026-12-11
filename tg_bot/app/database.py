@@ -1,3 +1,5 @@
+import json
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import asyncpg
@@ -87,8 +89,34 @@ async def upsert_user(
     source: str | None = None,
     utm_source: str | None = None,
     utm_campaign: str | None = None,
+    *, start_event: dict | None = None,
 ) -> None:
-    # source/utm_* не трогаем при повторных заходах — фиксируем метку только с первого /start.
+    # Source remains first-touch; each /start is stored independently and atomically.
+    if start_event is not None:
+        async with DB_POOL.acquire() as conn:
+            async with conn.transaction():
+                is_new = await conn.fetchval("""
+                    INSERT INTO tg_users (user_id, chat_id, username, source, utm_source, utm_campaign)
+                    VALUES ($1,$2,$3,$4,$5,$6)
+                    ON CONFLICT (user_id) DO NOTHING RETURNING TRUE
+                """, user_id, chat_id, username, source, utm_source, utm_campaign)
+                if not is_new:
+                    await conn.execute("UPDATE tg_users SET chat_id=$2,username=$3,updated_at=now() WHERE user_id=$1",
+                                       user_id, chat_id, username)
+                identity = await conn.fetchval("""
+                    INSERT INTO telegram_start_identities(bot_id,user_id,analytics_id) VALUES($1,$2,$3)
+                    ON CONFLICT(bot_id,user_id) DO UPDATE SET user_id=EXCLUDED.user_id RETURNING analytics_id
+                """, start_event["bot_id"], user_id, uuid.uuid4())
+                event_id = uuid.uuid5(uuid.NAMESPACE_URL,
+                    f'telegram:{start_event["bot_id"]}:{chat_id}:{start_event["message_id"]}')
+                await conn.execute("""
+                    INSERT INTO telegram_start_events(id,bot_id,chat_id,message_id,analytics_id,occurred_at,
+                        raw_payload,attribution,is_new_user) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9)
+                    ON CONFLICT(bot_id,chat_id,message_id) DO NOTHING
+                """, event_id, start_event["bot_id"], chat_id, start_event["message_id"], identity,
+                    start_event["occurred_at"], start_event["raw_payload"],
+                    json.dumps(start_event.get("attribution") or {}, ensure_ascii=False), bool(is_new))
+        return
     async with DB_POOL.acquire() as conn:
         await conn.execute("""
             INSERT INTO tg_users (user_id, chat_id, username, source, utm_source, utm_campaign)
