@@ -61,16 +61,40 @@ quoteButton.addEventListener("mousedown", (event) => event.preventDefault());
 quoteButton.addEventListener("click", () => {
   const selection = window.getSelection();
   if (!selection?.rangeCount) return;
-  const range = selection.getRangeAt(0);
+  const range = selection.getRangeAt(0).cloneRange();
   if (!editor.contains(range.startContainer) || !editor.contains(range.endContainer)) {
-    showToast("Выделите абзац или поставьте курсор в текст рассылки");
+    showToast("Выделите текст в редакторе рассылки");
     return;
   }
   const quote = quoteAt(range.startContainer);
   const remove = quote && quote === quoteAt(range.endContainer);
+  let block;
+  if (remove) {
+    block = document.createElement("div");
+    block.append(...quote.childNodes);
+    quote.replaceWith(block);
+  } else {
+    if (range.collapsed) {
+      showToast("Выделите текст, который нужно оформить цитатой");
+      return;
+    }
+    block = document.createElement("blockquote");
+    block.append(range.extractContents());
+    // Mixed selections may contain existing quotes; keep a single quote level.
+    block.querySelectorAll("blockquote").forEach((nested) => {
+      const paragraph = document.createElement("div");
+      paragraph.append(...nested.childNodes);
+      nested.replaceWith(paragraph);
+    });
+    range.insertNode(block);
+  }
   editor.focus();
-  document.execCommand("formatBlock", false, remove ? "div" : "blockquote");
+  const selected = document.createRange();
+  selected.selectNodeContents(block);
+  selection.removeAllRanges();
+  selection.addRange(selected);
   quoteButton.setAttribute("aria-pressed", String(!remove));
+  editor.dispatchEvent(new Event("input", { bubbles: true }));
 });
 document.addEventListener("selectionchange", () => {
   const selection = window.getSelection();

@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
 const { test } = require('node:test');
-const { chromium } = require('playwright');
+const { chromium, firefox } = require('playwright');
+const browserType = process.env.PLAYWRIGHT_BROWSER === 'firefox' ? firefox : chromium;
 
 test('broadcast quotes: toggle, rich text, multiline paste and Telegram serialization', async () => {
   const root = path.resolve(__dirname, '..');
@@ -21,7 +22,7 @@ test('broadcast quotes: toggle, rich text, multiline paste and Telegram serializ
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   let browser;
   try {
-    browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : {}) });
+    browser = await browserType.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : {}) });
     const page = await browser.newPage(); const errors = []; page.on('pageerror', e => errors.push(e.message));
     const origin = `http://127.0.0.1:${server.address().port}`;
     await page.route('**/*', route => {
@@ -55,11 +56,17 @@ test('broadcast quotes: toggle, rich text, multiline paste and Telegram serializ
     assert.match(multiple, /<blockquote>/); assert.match(multiple, /Один/); assert.match(multiple, /<i>Два<\/i>/); assert.match(multiple, /Три/);
     assert.doesNotMatch(multiple, /<blockquote>[^]*<blockquote>[^]*<\/blockquote>[^]*<\/blockquote>/);
     await page.evaluate(() => {
-      const editor = document.getElementById('broadcastText'); editor.innerHTML = ''; editor.focus();
-      const range = document.createRange(); range.selectNodeContents(editor); getSelection().removeAllRanges(); getSelection().addRange(range);
-      const data = new DataTransfer(); data.setData('text/html', '<p>До</p><blockquote onclick="alert(1)">Цитата <b>жирная</b><br>продолжение</blockquote><p>После</p>');
-      editor.dispatchEvent(new ClipboardEvent('paste', {clipboardData:data, bubbles:true, cancelable:true}));
+      const editor = document.getElementById('broadcastText'); editor.innerHTML = '';
+      // Firefox enables editing commands only during a real user gesture.
+      editor.addEventListener('click', () => {
+        const range = document.createRange(); range.selectNodeContents(editor); getSelection().removeAllRanges(); getSelection().addRange(range);
+        const data = new DataTransfer(); data.setData('text/html', '<p>До</p><blockquote onclick="alert(1)">Цитата <b>жирная</b><br>продолжение</blockquote><p>После</p>');
+        const event = new ClipboardEvent('paste', {bubbles:true, cancelable:true});
+        Object.defineProperty(event, 'clipboardData', {value:data});
+        editor.dispatchEvent(event);
+      }, {once:true});
     });
+    await page.locator('#broadcastText').click();
     const pasted = await serialize(); assert.match(pasted, /<blockquote>Цитата <b>жирная<\/b>\nпродолжение<\/blockquote>/);
     assert.match(pasted, /До\n/); assert.match(pasted, /\nПосле/); assert.doesNotMatch(pasted, /onclick/);
     await page.evaluate(() => { document.getElementById('broadcastText').innerHTML = '<blockquote>Первый<blockquote>Второй</blockquote>Третий</blockquote>'; });
