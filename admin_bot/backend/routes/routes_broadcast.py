@@ -1,4 +1,5 @@
 import asyncio
+import aiohttp
 import html
 import json
 import random
@@ -209,6 +210,42 @@ async def _fetch_recipients(tag_id: int | None, send_tg: bool, send_vk: bool) ->
     return [(row["platform"], row["user_id"], row["chat_id"]) for row in rows]
 
 
+async def _upload_vk_broadcast_photo(api, image_bytes: bytes, peer_id: int) -> str:
+    server = (await api.request("photos.getMessagesUploadServer", {"peer_id": peer_id}))["response"]
+    if image_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        content_type, extension = "image/png", ".png"
+    elif image_bytes.startswith(b"\xff\xd8"):
+        content_type, extension = "image/jpeg", ".jpg"
+    elif image_bytes.startswith(b"RIFF") and image_bytes[8:12] == b"WEBP":
+        content_type, extension = "image/webp", ".webp"
+    else:
+        raise VKAPIError[100](error_msg="Файл не распознан как JPEG, PNG или WEBP")
+    # Use an explicit multipart filename and content type. The upload endpoint
+    # must return photo/server/hash before photos.saveMessagesPhoto can be called.
+    upload_filename = "broadcast" + extension
+    form = aiohttp.FormData()
+    form.add_field("photo", image_bytes, filename=upload_filename, content_type=content_type)
+    raw = await api.http_client.request_text(
+        server["upload_url"], method="POST", data=form, timeout=30,
+    )
+    try:
+        uploaded = json.loads(raw)
+    except (ValueError, TypeError):
+        raise VKAPIError[100](error_msg="Сервер загрузки ВК вернул некорректный ответ") from None
+    if (not isinstance(uploaded, dict) or not uploaded.get("photo")
+            or uploaded["photo"] == "[]" or not uploaded.get("server") or not uploaded.get("hash")):
+        raise VKAPIError[100](error_msg="ВК не принял изображение: сервер загрузки не вернул photo/server/hash. Попробуйте JPEG или PNG")
+    saved = (await api.request("photos.saveMessagesPhoto", {
+        key: uploaded[key] for key in ("photo", "server", "hash")
+    }))["response"]
+    if not saved:
+        raise VKAPIError[100](error_msg="ВК не вернул сохранённую фотографию")
+    photo = saved[0]
+    return PhotoMessageUploader.generate_attachment_string(
+        "photo", photo["owner_id"], photo["id"], photo.get("access_key"),
+    )
+
+
 async def _run_broadcast(
     recipients: list[tuple[str, int, int]],
     text: str,
@@ -278,8 +315,8 @@ async def _run_broadcast(
             kwargs["keyboard"] = vk_keyboard
         if image_bytes is not None:
             if vk_photo_attachment is None:
-                vk_photo_attachment = await PhotoMessageUploader(bot_client.vk_api).upload(
-                    image_bytes, peer_id=chat_id
+                vk_photo_attachment = await _upload_vk_broadcast_photo(
+                    bot_client.vk_api, image_bytes, chat_id
                 )
             kwargs["attachment"] = vk_photo_attachment
         await bot_client.vk_api.messages.send(**kwargs)

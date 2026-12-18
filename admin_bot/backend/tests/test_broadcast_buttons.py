@@ -78,6 +78,52 @@ class BroadcastButtonTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("test-secret", str(errors) + str(logs.output))
         self.assertNotIn("https://", str(errors) + str(logs.output))
 
+    async def test_vk_photo_upload_uses_multipart_and_validates_photo_before_save(self):
+        image = b"\x89PNG\r\n\x1a\n" + b"test-png"
+        api = SimpleNamespace(
+            request=AsyncMock(side_effect=[
+                {"response": {"upload_url": "https://upload.example.com/photo"}},
+                {"response": [{"owner_id": -12, "id": 34, "access_key": "key"}]},
+            ]),
+            http_client=SimpleNamespace(request_text=AsyncMock(return_value=json.dumps({
+                "photo": "[{photo data}]", "server": 123, "hash": "hash", "ignored": "not forwarded",
+            }))),
+        )
+        attachment = await broadcast._upload_vk_broadcast_photo(api, image, 8)
+        self.assertEqual(attachment, "photo-12_34_key")
+        payload = api.http_client.request_text.call_args.kwargs["data"]()
+        part = payload._parts[0][0]
+        self.assertEqual(part.headers["Content-Type"], "image/png")
+        self.assertIn('name="photo"', part.headers["Content-Disposition"])
+        self.assertIn('filename="broadcast.png"', part.headers["Content-Disposition"])
+        self.assertEqual(part._value, image)
+        method, params = api.request.call_args.args
+        self.assertEqual(method, "photos.saveMessagesPhoto")
+        self.assertEqual(set(params), {"photo", "server", "hash"})
+
+    async def test_vk_rejected_upload_never_calls_save_photo(self):
+        for response in ({"server": 1, "hash": "hash"}, {"photo": "[]", "server": 1, "hash": "hash"}):
+            api = SimpleNamespace(
+                request=AsyncMock(return_value={"response": {"upload_url": "https://upload.example.com/photo"}}),
+                http_client=SimpleNamespace(request_text=AsyncMock(return_value=json.dumps(response))),
+            )
+            with self.assertRaises(broadcast.VKAPIError):
+                await broadcast._upload_vk_broadcast_photo(api, b"\xff\xd8image", 8)
+            api.request.assert_awaited_once()
+
+    async def test_vk_broadcast_uploads_once_and_reuses_photo_attachment(self):
+        api = SimpleNamespace(messages=SimpleNamespace(send=AsyncMock()))
+        with (
+            patch.object(broadcast.bot_client, "vk_api", api),
+            patch.object(broadcast, "_upload_vk_broadcast_photo", AsyncMock(return_value="photo-12_34")) as upload,
+        ):
+            await broadcast._run_broadcast(
+                [("vk", 7, 8), ("vk", 9, 10)], "Текст", b"photo", "photo.png", AsyncMock(), AsyncMock(),
+            )
+        upload.assert_awaited_once_with(api, b"photo", 8)
+        self.assertEqual(api.messages.send.await_count, 2)
+        self.assertTrue(all(call.kwargs["attachment"] == "photo-12_34" for call in api.messages.send.call_args_list))
+
     async def test_schedule_persists_buttons_image_and_time(self):
         conn = AsyncMock()
         image = SimpleNamespace(
