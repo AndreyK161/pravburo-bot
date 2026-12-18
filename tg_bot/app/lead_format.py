@@ -34,6 +34,8 @@ def format_source(source: str | None, utm_source: str | None, utm_campaign: str 
 
 
 def format_quiz_branch(answers: dict) -> str:
+    if "lawyerchecklist_debt" in answers:
+        return "Чек-лист юриста: сумма долга"
     if answers.get("service_mfc") == 1:
         return QUIZ_BRANCH_LABELS["b"]
     labels = [label for prefix, label in QUIZ_BRANCH_LABELS.items()
@@ -59,6 +61,16 @@ def format_quiz_answers(answers: dict, scenario: dict) -> list[str]:
                 lines.append((question, f"{question_text} — {button['text']}"))
                 seen.add(question)
                 break
+    if "lawyerchecklist_debt" in answers and "lawyerchecklist_debt" not in seen:
+        debt_options = {
+            1: "200 000 ₽ или меньше",
+            2: "Свыше 200 000 ₽ до 500 000 ₽",
+            3: "Свыше 500 000 ₽ до 1 млн ₽",
+            4: "Более 1 млн ₽",
+        }
+        value = debt_options.get(answers["lawyerchecklist_debt"])
+        if value:
+            lines.append(("lawyerchecklist_debt", f"Какая у вас примерно общая сумма долга? — {value}"))
     known = {q for q, _ in lines}
     lines.extend((q, f"{q} — {score} б. (ответ не найден в сценарии)") for q, score in answers.items() if q not in known)
     return [line for _, line in sorted(lines, key=lambda x: x[0])]

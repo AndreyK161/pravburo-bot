@@ -43,6 +43,7 @@ CONSULTATION_KEYBOARD = ReplyKeyboardMarkup(
 # старые ссылки вида "YDX-DIRECT" без разметки) — строка не парсится и
 # целиком идёт в source как раньше, без block/utm_source/utm_campaign.
 DEEPLINK_BLOCKS = {
+    "paymentguide": "advertising_payment_guide",
     "lawyerchecklist": "advertising_consultation_checklist",
     "collectorspack": "advertising_collectors_materials",
     "mfcpack": "advertising_mfc_materials",
