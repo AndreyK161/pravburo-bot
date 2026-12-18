@@ -17,7 +17,7 @@ LEAD_BRANCH_LABELS = {
     2: QUIZ_BRANCH_LABELS["c"],
     3: QUIZ_BRANCH_LABELS["b"],
 }
-INTERNAL_ANSWERS = {"route_income", "service_mfc", "lead_branch"}
+INTERNAL_ANSWERS = {"route_income", "service_mfc", "lead_branch", "lead_campaign_id"}
 
 
 def load_scenario() -> dict:
@@ -34,6 +34,8 @@ def format_source(source: str | None, utm_source: str | None, utm_campaign: str 
 
 
 def format_quiz_branch(answers: dict) -> str:
+    if any(key.startswith("instagram_") and key.endswith("_debt") for key in answers):
+        return "Мини-квиз: сумма долга"
     if "lawyerchecklist_debt" in answers:
         return "Чек-лист юриста: сумма долга"
     if answers.get("service_mfc") == 1:
@@ -95,6 +97,9 @@ def format_lead_comment(platform: str, user_id: int, lead: dict, scenario: dict 
         *([f"Ветка заявки: {branch}"] if branch else []),
         f"Ветка квиза: {format_quiz_branch(answers)}",
     ]
+    campaign = {1: "127", 2: "plus", 3: "arest", 4: "ВКИ"}.get(answers.get("lead_campaign_id"))
+    if campaign:
+        parts.extend([f"Метки заявки: botPB, {campaign}", f"Источник связки: botPB_{campaign}"])
     if answers.get("service_mfc") == 1:
         parts.append("Услуга: МФЦ")
     if lead.get("username") and platform == "Telegram":

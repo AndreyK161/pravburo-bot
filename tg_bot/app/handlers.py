@@ -43,6 +43,11 @@ CONSULTATION_KEYBOARD = ReplyKeyboardMarkup(
 # старые ссылки вида "YDX-DIRECT" без разметки) — строка не парсится и
 # целиком идёт в source как раньше, без block/utm_source/utm_campaign.
 DEEPLINK_BLOCKS = {
+    "flow127": "instagram_flow127_materials",
+    "plus": "instagram_plus_materials",
+    "arest": "instagram_arest_materials",
+    "vki": "instagram_vki_materials",
+    "childrenpack": "advertising_children_materials",
     "paymentguide": "advertising_payment_guide",
     "lawyerchecklist": "advertising_consultation_checklist",
     "collectorspack": "advertising_collectors_materials",
@@ -57,7 +62,7 @@ DEEPLINK_BLOCKS = {
     "mfc": "stub_mfc",
     "prikaz": "stub_order",
     "sid": "stub_sid",
-    "detskie": "stub_children",
+    "detskie": "advertising_children_materials",
     "otmena": "stub_cancel",
     "checklist": "checklist_menu",
     "banki": "topic_stop_work_for_banks",

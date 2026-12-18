@@ -217,6 +217,9 @@ async def _render_block(
     await update_current_stage(user_id, block_id)
     if block_id in LEAD_BRANCH_BY_ENTRY:
         await save_quiz_answer(user_id, "lead_branch", LEAD_BRANCH_BY_ENTRY[block_id])
+    if block["type"] == "input" and block.get("save_as") == "phone":
+        # Snapshot the selected flow for this application, including returning users.
+        await save_quiz_answer(user_id, "lead_campaign_id", int(block.get("lead_campaign_id", 0)))
     if block.get("lead_service") in ("mfc", "consultation"):
         # Служебная метка услуги переживает перезапуск; не является ответом квиза.
         await save_quiz_answer(user_id, "service_mfc", int(block["lead_service"] == "mfc"))
