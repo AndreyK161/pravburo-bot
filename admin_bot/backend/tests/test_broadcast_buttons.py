@@ -57,6 +57,27 @@ class BroadcastButtonTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(action["link"], BUTTONS[0]["url"])
         self.assertEqual(action["label"], BUTTONS[0]["text"])
 
+    async def test_vk_failure_reports_reason_without_request_secrets(self):
+        error = broadcast.VKAPIError[100](
+            error_msg="Invalid keyboard https://example.com/test test-secret",
+            request_params=[{"key": "access_token", "value": "test-secret"}],
+        )
+        api = SimpleNamespace(messages=SimpleNamespace(send=AsyncMock(side_effect=error)))
+        errors, progress, done = [], AsyncMock(), AsyncMock()
+        with (
+            patch.object(broadcast.bot_client, "vk_api", api),
+            patch("config.VK_TOKEN", "test-secret"),
+            self.assertLogs(broadcast.logger, level="WARNING") as logs,
+        ):
+            await broadcast._run_broadcast(
+                [("vk", 7, 8)], "Текст", None, None, progress, done, errors=errors,
+            )
+        progress.assert_awaited_once_with(0, 0, 1)
+        done.assert_awaited_once()
+        self.assertIn("код 100", errors[0])
+        self.assertNotIn("test-secret", str(errors) + str(logs.output))
+        self.assertNotIn("https://", str(errors) + str(logs.output))
+
     async def test_schedule_persists_buttons_image_and_time(self):
         conn = AsyncMock()
         image = SimpleNamespace(

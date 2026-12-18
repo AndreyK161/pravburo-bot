@@ -473,6 +473,9 @@ async function pollBroadcastStatus(broadcastId, resultEl) {
       ? `Готово: доставлено ${progress.sent} из ${progress.total}, заблокировали бота ${progress.blocked}, ошибок ${progress.failed}.`
       : `Отправка... ${progress.sent + progress.blocked + progress.failed} из ${progress.total}`;
 
+    if (progress.errors?.length) {
+      resultEl.textContent += ` Причина: ${progress.errors.join("; ")}`;
+    }
     if (progress.done) return;
     await new Promise((r) => setTimeout(r, 2000));
   }

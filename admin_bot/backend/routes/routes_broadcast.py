@@ -3,7 +3,7 @@ import html
 import json
 import random
 import re
-import traceback
+import logging
 import uuid
 from datetime import datetime, timezone
 from html.parser import HTMLParser
@@ -20,6 +20,8 @@ from vkbottle import Keyboard, OpenLink
 import bot_client
 import database
 from config import BROADCAST_MAX_CONCURRENCY, BROADCAST_RATE_PER_SECOND
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/broadcast", tags=["broadcast"])
 
@@ -170,6 +172,7 @@ async def start_broadcast(
         "blocked": 0,
         "failed": 0,
         "done": False,
+        "errors": [],
     }
     BROADCASTS[broadcast_id] = progress
 
@@ -182,7 +185,7 @@ async def start_broadcast(
         progress["done"] = True
 
     asyncio.create_task(_run_broadcast(
-        recipients, text, image_bytes, image_filename, on_progress, on_done, buttons=button_list
+        recipients, text, image_bytes, image_filename, on_progress, on_done, buttons=button_list, errors=progress["errors"]
     ))
 
     return {"broadcast_id": broadcast_id, "total": len(recipients)}
@@ -215,6 +218,7 @@ async def _run_broadcast(
     on_done: Callable[[], Awaitable[None]],
     *,
     buttons: list[dict[str, str]] | None = None,
+    errors: list[str] | None = None,
 ) -> None:
     if not recipients:
         await on_done()
@@ -280,6 +284,16 @@ async def _run_broadcast(
             kwargs["attachment"] = vk_photo_attachment
         await bot_client.vk_api.messages.send(**kwargs)
 
+    def report_error(platform: str, reason: str) -> None:
+        # Never include request_params: VK puts access tokens and message text there.
+        from config import VK_TOKEN
+        reason = reason.replace(VK_TOKEN, "[секрет скрыт]") if VK_TOKEN else reason
+        reason = re.sub(r"https?://\S+", "[ссылка скрыта]", reason)
+        detail = f"{platform.upper()}: {reason[:300]}"
+        logger.warning("Broadcast delivery failed: %s", detail)
+        if errors is not None and detail not in errors and len(errors) < 5:
+            errors.append(detail)
+
     async def send_with_retry(platform: str, user_id: int, chat_id: int) -> None:
         nonlocal sent, blocked, failed
         try:
@@ -295,21 +309,23 @@ async def _run_broadcast(
         except TelegramForbiddenError:
             blocked += 1
             await mark_blocked(platform, user_id)
-        except TelegramAPIError:
+        except TelegramAPIError as e:
             failed += 1
+            report_error(platform, type(e).__name__)
         except VKAPIError as e:
             if e.code in VK_BLOCKED_ERROR_CODES:
                 blocked += 1
                 await mark_blocked(platform, user_id)
             else:
                 failed += 1
-        except Exception:
+                report_error(platform, f"код {e.code} — {e.error_msg}")
+        except Exception as e:
             # Любая непредвиденная ошибка (например, VK_TOKEN не настроен и
             # vk_api падает с TypeError, а не VKAPIError) не должна ронять всю
             # фоновую рассылку молча — иначе on_done() никогда не вызовется,
             # и прогресс в админке зависнет навсегда на "0 из N".
             failed += 1
-            traceback.print_exc()
+            report_error(platform, type(e).__name__)
         await on_progress(sent, blocked, failed)
 
     async def worker(platform: str, user_id: int, chat_id: int) -> None:
