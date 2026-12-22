@@ -7,7 +7,8 @@ from pathlib import Path
 from update_lawyerchecklist_quiz import OFFER_TEXT, OPTIONS
 
 ROOT = Path(__file__).resolve().parents[1]
-FLOWS = {'flow127': 1, 'plus': 2, 'arest': 3, 'vki': 4}
+FLOWS = {'flow127': 1, 'plus': 2, 'arest': 3, 'vki': 4,
+         'stas127': 5, 'stasplus': 6, 'stasarest': 7, 'stasvki': 8}
 
 
 def update(path):
@@ -27,10 +28,10 @@ def update(path):
         entry, question, offer, contact = [f'instagram_{key}_{suffix}' for suffix in ('materials', 'debt', 'offer', 'contact')]
         material = copy.deepcopy(template)
         material.update(name=f'Instagram: {key} — памятка', buttons=[], auto_next=[question, 'instagram_main_delay'], auto_next_delay=0)
-        if key == 'vki':
+        if key in ('vki', 'stasvki'):
             material['text'] = 'Вот памятка «10 вопросов, которые стоит задать юристу». Сохраните её перед консультацией по кредитной истории.'
         blocks[entry] = material
-        options = OPTIONS + (['Сейчас долгов нет'] if key == 'vki' else [])
+        options = OPTIONS + (['Сейчас долгов нет'] if key in ('vki', 'stasvki') else [])
         blocks[question] = {'type': 'message', 'text': 'Какая у вас примерно общая сумма долга?',
             'name': f'Instagram: {key} — сумма долга',
             'buttons': [{'text': text, 'quiz_question': question, 'quiz_score': score, 'next': offer}

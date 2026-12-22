@@ -97,9 +97,12 @@ def format_lead_comment(platform: str, user_id: int, lead: dict, scenario: dict 
         *([f"Ветка заявки: {branch}"] if branch else []),
         f"Ветка квиза: {format_quiz_branch(answers)}",
     ]
-    campaign = {1: "127", 2: "plus", 3: "arest", 4: "vki"}.get(answers.get("lead_campaign_id"))
+    campaign = {
+        1: "botpb_127", 2: "botpb_plus", 3: "botpb_arest", 4: "botpb_vki",
+        5: "botstas_127", 6: "botstas_plus", 7: "botstas_arest", 8: "botstas_vki",
+    }.get(answers.get("lead_campaign_id"))
     if campaign:
-        parts.append(f"Метка заявки: botpb_{campaign}")
+        parts.append(f"Метка заявки: {campaign}")
     if answers.get("service_mfc") == 1:
         parts.append("Услуга: МФЦ")
     if lead.get("username") and platform == "Telegram":

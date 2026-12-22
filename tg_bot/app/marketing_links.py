@@ -9,6 +9,7 @@ from urllib.request import urlopen
 logger = logging.getLogger(__name__)
 FIELDS = ("utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term")
 BOT_BLOCKS = {
+    "stas127", "stasplus", "stasarest", "stasvki",
     "flow127", "plus", "arest", "vki", "childrenpack",
     "consultation", "referral", "bailiffspack", "collectorspack",
     "mfcpack", "lawyerchecklist", "microloans", "paymentguide",
