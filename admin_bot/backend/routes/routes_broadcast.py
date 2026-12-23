@@ -8,7 +8,7 @@ import logging
 import uuid
 from datetime import datetime, timezone
 from html.parser import HTMLParser
-from typing import Awaitable, Callable
+from typing import Annotated, Awaitable, Callable
 from urllib.parse import urlsplit
 
 from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter, TelegramAPIError
@@ -17,6 +17,8 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from vkbottle.exception_factory import VKAPIError
 from vkbottle.tools import PhotoMessageUploader
 from vkbottle import Keyboard, OpenLink
+
+from broadcast_video import parse_video_note_input
 
 import bot_client
 import database
@@ -121,9 +123,10 @@ async def _parse_broadcast_input(
     send_tg: bool,
     send_vk: bool,
     image: UploadFile | None,
+    *, allow_empty_text: bool = False,
 ) -> tuple[str, int | None, bool, bool, bytes | None, str | None]:
     text = text.strip()
-    if not text:
+    if not text and not allow_empty_text:
         raise HTTPException(status_code=422, detail="Текст сообщения не может быть пустым")
     if not send_tg and not send_vk:
         raise HTTPException(status_code=422, detail="Выберите хотя бы одну платформу для рассылки")
@@ -152,16 +155,21 @@ async def _parse_broadcast_input(
 
 @router.post("")
 async def start_broadcast(
-    text: str = Form(...),
+    text: str = Form(""),
     tag_id: str = Form(""),
     send_tg: bool = Form(True),
     send_vk: bool = Form(False),
     image: UploadFile | None = File(None),
     buttons: str = Form("[]"),
+    message_type: Annotated[str, Form()] = "message",
+    video_note: Annotated[UploadFile | None, File()] = None,
 ):
+    video_note_bytes, video_note_filename = await parse_video_note_input(
+        message_type, video_note, image, send_tg, send_vk, text
+    )
     button_list = _parse_broadcast_buttons(buttons, send_vk)
     text, tag_id_value, send_tg, send_vk, image_bytes, image_filename = await _parse_broadcast_input(
-        text, tag_id, send_tg, send_vk, image
+        text, tag_id, send_tg, send_vk, image, allow_empty_text=video_note_bytes is not None
     )
 
     recipients = await _fetch_recipients(tag_id_value, send_tg, send_vk)
@@ -186,7 +194,8 @@ async def start_broadcast(
         progress["done"] = True
 
     asyncio.create_task(_run_broadcast(
-        recipients, text, image_bytes, image_filename, on_progress, on_done, buttons=button_list, errors=progress["errors"]
+        recipients, text, image_bytes, image_filename, on_progress, on_done, buttons=button_list, errors=progress["errors"],
+        video_note_bytes=video_note_bytes, video_note_filename=video_note_filename
     ))
 
     return {"broadcast_id": broadcast_id, "total": len(recipients)}
@@ -256,6 +265,8 @@ async def _run_broadcast(
     *,
     buttons: list[dict[str, str]] | None = None,
     errors: list[str] | None = None,
+    video_note_bytes: bytes | None = None,
+    video_note_filename: str | None = None,
 ) -> None:
     if not recipients:
         await on_done()
@@ -284,6 +295,8 @@ async def _run_broadcast(
     # Загружаем картинку в Telegram/VK один раз, дальше рассылаем по её file_id/
     # attachment-строке — иначе на каждого из тысяч получателей заново гнали бы те же байты.
     photo_file_id: str | None = None
+    video_note_file_id: str | None = None
+    video_upload_lock = asyncio.Lock()
     vk_photo_attachment: str | None = None
     # Ограничивает число одновременных запросов к Telegram/VK — защита от
     # лавины in-flight запросов, если API вдруг начнёт отвечать медленно.
@@ -297,8 +310,21 @@ async def _run_broadcast(
             )
 
     async def send_one_tg(chat_id: int) -> None:
-        nonlocal photo_file_id
-        if image_bytes is not None:
+        nonlocal photo_file_id, video_note_file_id
+        if video_note_bytes is not None:
+            # Even if the first recipient blocked the bot, upload once before fan-out.
+            async with video_upload_lock:
+                if video_note_file_id is None:
+                    message = await bot_client.bot.send_video_note(
+                        chat_id, video_note=BufferedInputFile(video_note_bytes, filename=video_note_filename or "video-note.mp4"),
+                        reply_markup=tg_keyboard, request_timeout=300,
+                    )
+                    video_note_file_id = message.video_note.file_id
+                    return
+            await bot_client.bot.send_video_note(
+                chat_id, video_note=video_note_file_id, reply_markup=tg_keyboard, request_timeout=300,
+            )
+        elif image_bytes is not None:
             photo = photo_file_id or BufferedInputFile(image_bytes, filename=image_filename)
             message = await bot_client.bot.send_photo(
                 chat_id, photo=photo, caption=text, parse_mode="HTML", reply_markup=tg_keyboard
@@ -393,17 +419,22 @@ async def _run_broadcast(
 
 @router.post("/schedule")
 async def schedule_broadcast(
-    text: str = Form(...),
+    text: str = Form(""),
     tag_id: str = Form(""),
     send_tg: bool = Form(True),
     send_vk: bool = Form(False),
     scheduled_at: str = Form(...),
     image: UploadFile | None = File(None),
     buttons: str = Form("[]"),
+    message_type: Annotated[str, Form()] = "message",
+    video_note: Annotated[UploadFile | None, File()] = None,
 ):
+    video_note_bytes, video_note_filename = await parse_video_note_input(
+        message_type, video_note, image, send_tg, send_vk, text
+    )
     button_list = _parse_broadcast_buttons(buttons, send_vk)
     text, tag_id_value, send_tg, send_vk, image_bytes, image_filename = await _parse_broadcast_input(
-        text, tag_id, send_tg, send_vk, image
+        text, tag_id, send_tg, send_vk, image, allow_empty_text=video_note_bytes is not None
     )
 
     try:
@@ -420,11 +451,11 @@ async def schedule_broadcast(
         await conn.execute(
             """
             INSERT INTO scheduled_broadcasts
-                (id, text, tag_id, send_tg, send_vk, image_bytes, image_filename, scheduled_at, buttons)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
+                (id, text, tag_id, send_tg, send_vk, image_bytes, image_filename, scheduled_at, buttons, video_note_bytes, video_note_filename)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11)
             """,
             broadcast_id, text, tag_id_value, send_tg, send_vk, image_bytes, image_filename, scheduled_at_value,
-            json.dumps(button_list, ensure_ascii=False),
+            json.dumps(button_list, ensure_ascii=False), video_note_bytes, video_note_filename,
         )
 
     return {"id": str(broadcast_id)}
@@ -436,7 +467,7 @@ async def list_scheduled_broadcasts():
         rows = await conn.fetch(
             """
             SELECT sb.id, sb.text, sb.tag_id, t.name AS tag_name, sb.send_tg, sb.send_vk,
-                   sb.scheduled_at, sb.status, sb.total, sb.sent, sb.blocked, sb.failed, sb.created_at
+                   sb.scheduled_at, sb.status, sb.total, sb.sent, sb.blocked, sb.failed, sb.created_at, sb.video_note_filename
             FROM scheduled_broadcasts sb
             LEFT JOIN tags t ON t.id = sb.tag_id
             WHERE sb.status IN ('pending', 'sending')
@@ -488,7 +519,7 @@ async def check_due_broadcasts() -> None:
 async def _send_scheduled_broadcast(broadcast_id: uuid.UUID) -> None:
     async with database.DB_POOL.acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT text, tag_id, send_tg, send_vk, image_bytes, image_filename, buttons "
+            "SELECT text, tag_id, send_tg, send_vk, image_bytes, image_filename, buttons, video_note_bytes, video_note_filename "
             "FROM scheduled_broadcasts WHERE id = $1",
             broadcast_id,
         )
@@ -518,5 +549,5 @@ async def _send_scheduled_broadcast(broadcast_id: uuid.UUID) -> None:
         buttons = json.loads(buttons)
     await _run_broadcast(
         recipients, row["text"], row["image_bytes"], row["image_filename"], on_progress, on_done,
-        buttons=buttons,
+        buttons=buttons, video_note_bytes=row["video_note_bytes"], video_note_filename=row["video_note_filename"],
     )

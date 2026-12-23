@@ -20,6 +20,7 @@ export async function loadBroadcastTags() {
 function setupPlatformToggle(id) {
   const btn = document.getElementById(id);
   btn.addEventListener("click", () => {
+    if (btn.disabled) return;
     const active = btn.dataset.platformToggle === "true";
     btn.dataset.platformToggle = active ? "false" : "true";
   });
@@ -248,15 +249,95 @@ broadcastImageInput.addEventListener("change", () => {
   broadcastImagePreview.classList.remove("hidden");
 });
 
+const broadcastType = document.getElementById("broadcastType");
+const broadcastVideo = document.getElementById("broadcastVideo");
+const broadcastVideoPreview = document.getElementById("broadcastVideoPreview");
+const broadcastVideoStatus = document.getElementById("broadcastVideoStatus");
+let videoUrl = null;
+let videoReady = false;
+let videoError = "";
+
+function updateBroadcastType() {
+  const circle = broadcastType.value === "video_note";
+  document.getElementById("broadcastTextSection").classList.toggle("hidden", circle);
+  document.getElementById("broadcastImageSection").classList.toggle("hidden", circle);
+  document.getElementById("broadcastVideoSection").classList.toggle("hidden", !circle);
+  for (const id of ["broadcastSendTg", "broadcastSendVk"]) {
+    const toggle = document.getElementById(id);
+    toggle.disabled = circle;
+    if (circle) toggle.dataset.platformToggle = id === "broadcastSendTg" ? "true" : "false";
+    toggle.classList.toggle("opacity-50", circle);
+  }
+  if (!circle) broadcastVideoPreview.pause();
+}
+broadcastType.addEventListener("change", updateBroadcastType);
+
+broadcastVideo.addEventListener("change", () => {
+  broadcastVideoPreview.pause();
+  if (videoUrl) URL.revokeObjectURL(videoUrl);
+  videoUrl = null;
+  videoReady = false;
+  videoError = "";
+  broadcastVideoPreview.removeAttribute("src");
+  broadcastVideoPreview.load();
+  broadcastVideoPreview.classList.add("hidden");
+  const file = broadcastVideo.files[0];
+  broadcastVideoStatus.textContent = "";
+  if (!file) return;
+  if (!/\.mp4$/i.test(file.name) || file.size > 50_000_000) {
+    videoError = "Выберите MP4 не больше 50 МБ";
+    broadcastVideoStatus.textContent = videoError;
+    return;
+  }
+  broadcastVideoStatus.textContent = "Проверяем размер кадра и длительность…";
+  videoUrl = URL.createObjectURL(file);
+  broadcastVideoPreview.src = videoUrl;
+  broadcastVideoPreview.classList.remove("hidden");
+});
+broadcastVideoPreview.addEventListener("loadedmetadata", () => {
+  if (!videoUrl) return;
+  const {videoWidth: width, videoHeight: height, duration} = broadcastVideoPreview;
+  videoReady = width > 0 && width === height && Number.isFinite(duration) && duration > 0 && duration <= 60.001;
+  videoError = videoReady ? "" : "Нужно квадратное видео до 60 секунд. Экспортируйте его из Круг Студии.";
+  broadcastVideoStatus.textContent = videoReady
+    ? `${width} × ${height} · ${duration.toFixed(1)} сек. · ${(broadcastVideo.files[0].size / 1_000_000).toFixed(1)} МБ. Формат дополнительно проверится перед отправкой.`
+    : videoError;
+});
+broadcastVideoPreview.addEventListener("error", () => {
+  if (!videoUrl) return;
+  videoReady = false;
+  videoError = "Браузер не смог открыть видео. Экспортируйте MP4 (H.264) из Круг Студии.";
+  broadcastVideoStatus.textContent = videoError;
+});
+document.getElementById("broadcastTestTagBtn").addEventListener("click", () => {
+  const select = document.getElementById("broadcastTag");
+  const option = Array.from(select.options).find((item) => item.textContent.trim() === "Тег: Разраб");
+  if (!option) { showToast("Тег «Разраб» не найден. Создайте его и назначьте своему аккаунту."); return; }
+  select.value = option.value;
+  showToast("Выбран тег «Разраб». Нажмите «Отправить рассылку» для теста.");
+});
+
+function broadcastValidationError(text) {
+  if (broadcastType.value === "video_note") {
+    if (!broadcastVideo.files[0]) return "Загрузите видео для кружка";
+    if (!videoReady) return videoError || "Дождитесь проверки видео";
+    return "";
+  }
+  return text ? "" : "Введите текст сообщения";
+}
+
 function buildBroadcastFormData() {
-  const text = editorToTelegramHtml();
+  const circle = broadcastType.value === "video_note";
+  const text = circle ? "" : editorToTelegramHtml();
   const tagId = document.getElementById("broadcastTag").value;
   const sendTg = isPlatformActive("broadcastSendTg");
   const sendVk = isPlatformActive("broadcastSendVk");
-  const imageFile = broadcastImageInput.files[0] ?? null;
+  const imageFile = circle ? null : (broadcastImageInput.files[0] ?? null);
 
   const formData = new FormData();
   formData.append("text", text);
+  formData.append("message_type", circle ? "video_note" : "message");
+  if (circle && broadcastVideo.files[0]) formData.append("video_note", broadcastVideo.files[0]);
   if (tagId) formData.append("tag_id", tagId);
   formData.append("send_tg", sendTg);
   formData.append("send_vk", sendVk);
@@ -287,14 +368,19 @@ function clearBroadcastForm() {
   broadcastImageInput.value = "";
   broadcastImagePreview.classList.add("hidden");
   broadcastImagePreview.src = "";
+  broadcastVideo.value = "";
+  broadcastVideo.dispatchEvent(new Event("change"));
+  broadcastType.value = "message";
+  updateBroadcastType();
 }
 
 document.getElementById("broadcastSendBtn").addEventListener("click", async () => {
   const { text, tagId, sendTg, sendVk, formData } = buildBroadcastFormData();
   const resultEl = document.getElementById("broadcastResult");
 
-  if (!text) {
-    resultEl.textContent = "Введите текст сообщения";
+  const validationError = broadcastValidationError(text);
+  if (validationError) {
+    resultEl.textContent = validationError;
     resultEl.className = "text-sm text-red-600";
     return;
   }
@@ -317,7 +403,9 @@ document.getElementById("broadcastSendBtn").addEventListener("click", async () =
 
   try {
     const res = await fetch("/api/broadcast", { method: "POST", body: formData });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({ detail: res.status === 413
+      ? "Файл превышает лимит загрузки сервера. Уменьшите видео или попросите администратора увеличить лимит."
+      : "Сервер не смог обработать запрос. Проверьте соединение и статус рассылки." }));
     if (!res.ok) {
       resultEl.className = "text-sm text-red-600";
       resultEl.textContent = data.detail ?? "Не удалось отправить рассылку";
@@ -342,8 +430,9 @@ document.getElementById("broadcastScheduleBtn").addEventListener("click", async 
   const resultEl = document.getElementById("broadcastResult");
   const scheduleAtInput = document.getElementById("broadcastScheduleAt");
 
-  if (!text) {
-    resultEl.textContent = "Введите текст сообщения";
+  const validationError = broadcastValidationError(text);
+  if (validationError) {
+    resultEl.textContent = validationError;
     resultEl.className = "text-sm text-red-600";
     return;
   }
@@ -378,7 +467,9 @@ document.getElementById("broadcastScheduleBtn").addEventListener("click", async 
 
   try {
     const res = await fetch("/api/broadcast/schedule", { method: "POST", body: formData });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({ detail: res.status === 413
+      ? "Файл превышает лимит загрузки сервера. Уменьшите видео или попросите администратора увеличить лимит."
+      : "Сервер не смог обработать запрос. Проверьте соединение и статус рассылки." }));
     if (!res.ok) {
       resultEl.className = "text-sm text-red-600";
       resultEl.textContent = data.detail ?? "Не удалось запланировать рассылку";
@@ -421,7 +512,7 @@ export async function loadScheduledBroadcasts() {
       const when = new Date(item.scheduled_at).toLocaleString("ru-RU");
       const target = item.tag_name ? `Тег: ${escapeHtml(item.tag_name)}` : "Всем";
       const platforms = platformsLabelFor(item.send_tg, item.send_vk);
-      const preview = escapeHtml(item.text).slice(0, 60);
+      const preview = escapeHtml(item.video_note_filename ? `Кружок: ${item.video_note_filename}` : item.text).slice(0, 60);
       const statusLabel = STATUS_LABELS[item.status] ?? item.status;
       const progress = item.total != null ? ` (${item.sent + item.blocked + item.failed}/${item.total})` : "";
       const cancelBtn =

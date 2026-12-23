@@ -148,6 +148,7 @@ class BroadcastButtonTests(unittest.IsolatedAsyncioTestCase):
                 conn.fetchrow.return_value = {
                     "text": "Текст", "tag_id": None, "send_tg": True, "send_vk": False,
                     "image_bytes": b"photo", "image_filename": "photo.jpg", "buttons": stored,
+                    "video_note_bytes": None, "video_note_filename": None,
                 }
                 with (
                     patch.object(broadcast.database, "DB_POOL", database_pool(conn)),

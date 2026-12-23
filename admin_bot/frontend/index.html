@@ -264,6 +264,14 @@
       </div>
 
       <div>
+        <label for="broadcastType" class="text-sm text-gray-600 block mb-1">Тип рассылки:</label>
+        <select id="broadcastType" class="border rounded-md px-2 py-1 text-sm w-full">
+          <option value="message">Текст / фото</option>
+          <option value="video_note">Кружок в Telegram</option>
+        </select>
+      </div>
+
+      <div id="broadcastTextSection">
         <label class="text-sm text-gray-600 block mb-1">Текст сообщения:</label>
         <div class="flex flex-wrap items-center gap-2 mb-1">
           <button type="button" id="broadcastBoldBtn" class="border rounded-md px-2.5 py-1 text-sm font-bold" title="Жирный (Ctrl+B)">Ж</button>
@@ -291,10 +299,19 @@
         <div id="broadcastButtons" class="space-y-2"></div>
       </div>
 
-      <div>
+      <div id="broadcastImageSection">
         <label class="text-sm text-gray-600 block mb-1">Изображение (необязательно):</label>
         <input id="broadcastImage" type="file" accept="image/jpeg,image/png,image/webp" class="text-sm">
         <img id="broadcastImagePreview" class="hidden mt-2 max-h-40 rounded-md border">
+      </div>
+
+      <div id="broadcastVideoSection" class="hidden space-y-2">
+        <label for="broadcastVideo" class="text-sm text-gray-600 block">Видео для кружка:</label>
+        <input id="broadcastVideo" type="file" accept="video/mp4,.mp4" class="text-sm">
+        <p class="text-xs text-gray-500">Квадратный MP4 из Круг Студии, до 60 секунд и 50 МБ. Telegram покажет его кружком. Лицо и важные детали держите ближе к центру: углы не видны. Текстовая подпись к кружку не добавляется.</p>
+        <video id="broadcastVideoPreview" controls playsinline preload="metadata" class="hidden border" style="width:224px;height:224px;border-radius:50%;object-fit:cover;background:#15171c"></video>
+        <p id="broadcastVideoStatus" class="text-xs text-gray-600" role="status"></p>
+        <button id="broadcastTestTagBtn" type="button" class="border rounded-md px-2.5 py-1 text-sm">Выбрать тег «Разраб» для теста</button>
       </div>
 
       <div>
