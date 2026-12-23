@@ -43,6 +43,8 @@ CONSULTATION_KEYBOARD = ReplyKeyboardMarkup(
 # старые ссылки вида "YDX-DIRECT" без разметки) — строка не парсится и
 # целиком идёт в source как раньше, без block/utm_source/utm_campaign.
 DEEPLINK_BLOCKS = {
+    "srok": "advertising_limitation_period",
+    "stassrok": "advertising_limitation_period",
     "stas127": "instagram_stas127_materials",
     "stasplus": "instagram_stasplus_materials",
     "stasarest": "instagram_stasarest_materials",
