@@ -29,6 +29,12 @@ def update(path):
             continue
         if key == 'advertising_consultation_checklist':
             block['auto_next'] = ['lawyerchecklist_debt', 'instagram_main_delay']
+            question = blocks.get('lawyerchecklist_debt', {})
+            options = question.get('buttons', [])
+            if options and not any(b.get('text') == 'Сейчас долгов нет' for b in options):
+                extra = copy.deepcopy(options[-1])
+                extra.update(text='Сейчас долгов нет', quiz_score=5, quiz_question='lawyerchecklist_debt')
+                options.append(extra)
             blocks['lawyerchecklist_contact']['inherit_entry_campaign'] = True
             blocks['lawyerchecklist_contact'].pop('lead_campaign_id', None)
             continue
