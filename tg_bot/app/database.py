@@ -164,7 +164,7 @@ async def get_quiz_score(user_id: int, prefix: str = "") -> int:
             """
             SELECT COALESCE(SUM(value::int), 0)
             FROM tg_users, jsonb_each_text(quiz_answers)
-            WHERE user_id = $1 AND key LIKE $2
+            WHERE user_id = $1 AND key LIKE $2 AND key <> 'entry_campaign_id'
             """,
             user_id, prefix + "%",
         )

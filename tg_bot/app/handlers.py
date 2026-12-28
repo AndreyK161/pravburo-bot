@@ -1,3 +1,4 @@
+from entry_campaign import entry_campaign
 import json
 
 from aiogram import Bot, Dispatcher, F
@@ -45,14 +46,14 @@ CONSULTATION_KEYBOARD = ReplyKeyboardMarkup(
 DEEPLINK_BLOCKS = {
     "srok": "advertising_limitation_period",
     "stassrok": "advertising_limitation_period",
-    "stas127": "instagram_stas127_materials",
-    "stasplus": "instagram_stasplus_materials",
-    "stasarest": "instagram_stasarest_materials",
-    "stasvki": "instagram_stasvki_materials",
-    "flow127": "instagram_flow127_materials",
-    "plus": "instagram_plus_materials",
-    "arest": "instagram_arest_materials",
-    "vki": "instagram_vki_materials",
+    "stas127": "advertising_consultation_checklist",
+    "stasplus": "advertising_consultation_checklist",
+    "stasarest": "advertising_consultation_checklist",
+    "stasvki": "advertising_consultation_checklist",
+    "flow127": "advertising_consultation_checklist",
+    "plus": "advertising_consultation_checklist",
+    "arest": "advertising_consultation_checklist",
+    "vki": "advertising_consultation_checklist",
     "childrenpack": "advertising_children_materials",
     "paymentguide": "advertising_payment_guide",
     "lawyerchecklist": "advertising_consultation_checklist",
@@ -147,6 +148,7 @@ async def command_start_handler(message: Message, bot: Bot, command: CommandObje
                      "occurred_at": message.date, "raw_payload": command.args or "",
                      "attribution": attribution or {"utm_source": utm_source, "utm_campaign": utm_campaign}},
     )
+    await save_quiz_answer(message.from_user.id, "entry_campaign_id", entry_campaign(command.args, attribution))
     await set_tag_by_name_if_untagged(message.from_user.id, TAG_CONSULTATION_STARTED)
 
     PENDING_DEEPLINK.pop(message.from_user.id, None)

@@ -219,7 +219,15 @@ async def _render_block(
         await save_quiz_answer(user_id, "lead_branch", LEAD_BRANCH_BY_ENTRY[block_id])
     if block["type"] == "input" and block.get("save_as") == "phone":
         # Snapshot the selected flow for this application, including returning users.
-        await save_quiz_answer(user_id, "lead_campaign_id", int(block.get("lead_campaign_id", 0)))
+        campaign_id = int(block.get("lead_campaign_id", 0))
+        if block.get("inherit_entry_campaign"):
+            from database import get_consultation_lead
+            lead_context = await get_consultation_lead(user_id) or {}
+            answers = lead_context.get("quiz_answers") or {}
+            if isinstance(answers, str):
+                answers = json.loads(answers)
+            campaign_id = int(answers.get("entry_campaign_id", 0))
+        await save_quiz_answer(user_id, "lead_campaign_id", campaign_id)
     if block.get("lead_service") in ("mfc", "consultation"):
         # Служебная метка услуги переживает перезапуск; не является ответом квиза.
         await save_quiz_answer(user_id, "service_mfc", int(block["lead_service"] == "mfc"))

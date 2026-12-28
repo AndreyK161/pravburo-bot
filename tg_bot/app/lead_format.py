@@ -17,7 +17,7 @@ LEAD_BRANCH_LABELS = {
     2: QUIZ_BRANCH_LABELS["c"],
     3: QUIZ_BRANCH_LABELS["b"],
 }
-INTERNAL_ANSWERS = {"route_income", "service_mfc", "lead_branch", "lead_campaign_id"}
+INTERNAL_ANSWERS = {"route_income", "service_mfc", "lead_branch", "lead_campaign_id", "entry_campaign_id"}
 
 
 def load_scenario() -> dict:

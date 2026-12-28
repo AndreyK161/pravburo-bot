@@ -68,6 +68,8 @@ async def get_scenario_graph(platform: str = DEFAULT_SCENARIO_PLATFORM):
     edges = []
 
     for block_id, block in blocks.items():
+        if block.get("legacy_entry"):
+            continue
         block_type = block.get("type", "message")
         nodes.append(
             {
@@ -104,6 +106,8 @@ async def get_scenario_graph(platform: str = DEFAULT_SCENARIO_PLATFORM):
                 if target:
                     edges.append({"from": block_id, "to": target, "label": button["text"]})
 
+    visible_ids = {node["id"] for node in nodes}
+    edges = [edge for edge in edges if edge["from"] in visible_ids and edge["to"] in visible_ids]
     return {"start": start_id, "nodes": nodes, "edges": edges}
 
 
