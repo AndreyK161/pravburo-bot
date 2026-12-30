@@ -18,7 +18,7 @@ from vkbottle.exception_factory import VKAPIError
 from vkbottle.tools import PhotoMessageUploader
 from vkbottle import Keyboard, OpenLink
 
-from broadcast_video import parse_video_note_input
+from broadcast_video import parse_video_note_input, probe_video
 
 import bot_client
 import database
@@ -275,6 +275,17 @@ async def _run_broadcast(
         await on_done()
         return
 
+    video_info = {}
+    if video_note_bytes is not None and not video_is_round:
+        try:
+            video_info = await probe_video(video_note_bytes, round_video=False)
+        except Exception as exc:
+            logger.exception("Video metadata lookup failed")
+            if errors is not None:
+                errors.append(getattr(exc, "detail", "Ошибка проверки видео"))
+            await on_progress(0, 0, len(recipients))
+            await on_done()
+            return
     sent = 0
     blocked = 0
     failed = 0
@@ -324,14 +335,14 @@ async def _run_broadcast(
                         video_note_file_id = message.video_note.file_id
                     else:
                         message = await bot_client.bot.send_video(chat_id, video=upload, caption=text or None,
-                            parse_mode="HTML", reply_markup=tg_keyboard, supports_streaming=True, request_timeout=300)
+                            parse_mode="HTML", reply_markup=tg_keyboard, supports_streaming=True, request_timeout=300, **video_info)
                         video_note_file_id = message.video.file_id
                     return
             if video_is_round:
                 await bot_client.bot.send_video_note(chat_id, video_note=video_note_file_id, reply_markup=tg_keyboard, request_timeout=300)
             else:
                 await bot_client.bot.send_video(chat_id, video=video_note_file_id, caption=text or None,
-                    parse_mode="HTML", reply_markup=tg_keyboard, supports_streaming=True, request_timeout=300)
+                    parse_mode="HTML", reply_markup=tg_keyboard, supports_streaming=True, request_timeout=300, **video_info)
         elif image_bytes is not None:
             photo = photo_file_id or BufferedInputFile(image_bytes, filename=image_filename)
             message = await bot_client.bot.send_photo(

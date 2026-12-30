@@ -19,13 +19,18 @@ async def validate_video_note(video: UploadFile, *, round_video: bool = True) ->
         raise HTTPException(422, "Видео должно быть не больше 50 МБ")
     if not data:
         raise HTTPException(422, "Видеофайл пустой")
+    await probe_video(data, round_video=round_video)
+    return data, "video-note.mp4" if round_video else "video.mp4"
+
+
+async def probe_video(data: bytes, *, round_video: bool) -> dict[str, int]:
     with tempfile.TemporaryDirectory(prefix="broadcast-video-") as temp:
         path = Path(temp) / "video.mp4"
         await asyncio.to_thread(path.write_bytes, data)
         try:
             process = await asyncio.create_subprocess_exec(
                 "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-show_entries",
-                "format=duration,format_name:stream=codec_type,codec_name,width,height,pix_fmt",
+                "format=duration,format_name:stream=codec_type,codec_name,width,height,pix_fmt,sample_aspect_ratio:stream_side_data=rotation",
                 "-of", "json", str(path),
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
             )
@@ -57,7 +62,17 @@ async def validate_video_note(video: UploadFile, *, round_video: bool = True) ->
             valid = False
         if not valid:
             raise HTTPException(422, "Нужен MP4: H.264, yuv420p, звук AAC или без звука." + (" Для кружка — квадратный кадр и до 60 секунд." if round_video else ""))
-    return data, "video-note.mp4" if round_video else "video.mp4"
+    stream = videos[0]
+    width, height = stream["width"], stream["height"]
+    aspect = stream.get("sample_aspect_ratio", "1:1")
+    if aspect not in ("N/A", "0:1"):
+        numerator, denominator = map(int, aspect.split(":"))
+        if numerator > 0 and denominator > 0:
+            width = max(1, round(width * numerator / denominator))
+    rotation = next((item["rotation"] for item in stream.get("side_data_list", []) if "rotation" in item), 0)
+    if rotation % 180 == 90:
+        width, height = height, width
+    return {"width": width, "height": height, "duration": max(1, math.ceil(duration))}
 
 
 async def parse_video_note_input(message_type, video_note, image, send_tg, send_vk, text):

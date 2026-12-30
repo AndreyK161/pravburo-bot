@@ -17,6 +17,34 @@ from test_broadcast_buttons import database_pool
 
 
 class VideoBroadcastTests(unittest.IsolatedAsyncioTestCase):
+    async def test_source_geometry_rotation_and_duration(self):
+        if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+            self.skipTest("ffmpeg and ffprobe required")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "original.mp4"
+            subprocess.run([
+                "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=192x108:d=1.2",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", str(path),
+            ], check=True)
+            source = path.read_bytes()
+            data, _ = await broadcast_video.validate_video_note(
+                UploadFile(io.BytesIO(source), filename="original.mp4"), round_video=False,
+            )
+            self.assertEqual(data, source)
+            self.assertEqual(
+                await broadcast_video.probe_video(data, round_video=False),
+                {"width": 192, "height": 108, "duration": 2},
+            )
+            rotated = Path(directory) / "rotated.mp4"
+            subprocess.run([
+                "ffmpeg", "-v", "error", "-display_rotation", "90", "-i", str(path),
+                "-c", "copy", str(rotated),
+            ], check=True)
+            self.assertEqual(
+                await broadcast_video.probe_video(rotated.read_bytes(), round_video=False),
+                {"width": 108, "height": 192, "duration": 2},
+            )
+
     @classmethod
     def setUpClass(cls):
         cls.temp = tempfile.TemporaryDirectory()
@@ -129,12 +157,15 @@ class VideoBroadcastTests(unittest.IsolatedAsyncioTestCase):
     async def test_regular_video_delivery_keeps_caption_buttons_and_cached_file(self):
         bot=AsyncMock()
         bot.send_video.return_value=SimpleNamespace(video=SimpleNamespace(file_id='cached-video'))
-        with patch.object(broadcast.bot_client,'bot',bot), patch.object(broadcast,'BROADCAST_RATE_PER_SECOND',10000):
+        info = {"width": 1920, "height": 1080, "duration": 32}
+        with patch.object(broadcast.bot_client,'bot',bot), patch.object(broadcast,'BROADCAST_RATE_PER_SECOND',10000), patch.object(broadcast, "probe_video", AsyncMock(return_value=info)):
             await broadcast._run_broadcast([('tg',1,11),('tg',2,22)],'<b>Подпись</b>',None,None,AsyncMock(),AsyncMock(),video_note_bytes=b'video',video_note_filename='video.mp4',video_is_round=False,buttons=[{'text':'Ссылка','url':'https://example.com'}])
         self.assertEqual(bot.send_video.await_count,2)
         first,last=bot.send_video.call_args_list
         self.assertEqual(first.kwargs['video'].data,b'video')
         self.assertEqual(last.kwargs['video'],'cached-video')
+        for call in bot.send_video.call_args_list:
+            self.assertEqual({key: call.kwargs[key] for key in info}, info)
         self.assertEqual(last.kwargs['caption'],'<b>Подпись</b>')
         self.assertTrue(last.kwargs['supports_streaming'])
         self.assertEqual(last.kwargs['reply_markup'].inline_keyboard[0][0].text,'Ссылка')
