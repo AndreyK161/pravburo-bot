@@ -167,6 +167,8 @@ async def start_broadcast(
     video_note_bytes, video_note_filename = await parse_video_note_input(
         message_type, video_note, image, send_tg, send_vk, text
     )
+    if message_type == "video" and telegram_text_length(text) > MAX_PHOTO_CAPTION_LENGTH:
+        raise HTTPException(422, "Подпись к видео не может быть длиннее 1024 символов без HTML-разметки")
     button_list = _parse_broadcast_buttons(buttons, send_vk)
     text, tag_id_value, send_tg, send_vk, image_bytes, image_filename = await _parse_broadcast_input(
         text, tag_id, send_tg, send_vk, image, allow_empty_text=video_note_bytes is not None
@@ -195,7 +197,7 @@ async def start_broadcast(
 
     asyncio.create_task(_run_broadcast(
         recipients, text, image_bytes, image_filename, on_progress, on_done, buttons=button_list, errors=progress["errors"],
-        video_note_bytes=video_note_bytes, video_note_filename=video_note_filename
+        video_note_bytes=video_note_bytes, video_note_filename=video_note_filename, video_is_round=message_type != "video"
     ))
 
     return {"broadcast_id": broadcast_id, "total": len(recipients)}
@@ -267,6 +269,7 @@ async def _run_broadcast(
     errors: list[str] | None = None,
     video_note_bytes: bytes | None = None,
     video_note_filename: str | None = None,
+    video_is_round: bool = True,
 ) -> None:
     if not recipients:
         await on_done()
@@ -315,15 +318,20 @@ async def _run_broadcast(
             # Even if the first recipient blocked the bot, upload once before fan-out.
             async with video_upload_lock:
                 if video_note_file_id is None:
-                    message = await bot_client.bot.send_video_note(
-                        chat_id, video_note=BufferedInputFile(video_note_bytes, filename=video_note_filename or "video-note.mp4"),
-                        reply_markup=tg_keyboard, request_timeout=300,
-                    )
-                    video_note_file_id = message.video_note.file_id
+                    upload = BufferedInputFile(video_note_bytes, filename=video_note_filename or "video.mp4")
+                    if video_is_round:
+                        message = await bot_client.bot.send_video_note(chat_id, video_note=upload, reply_markup=tg_keyboard, request_timeout=300)
+                        video_note_file_id = message.video_note.file_id
+                    else:
+                        message = await bot_client.bot.send_video(chat_id, video=upload, caption=text or None,
+                            parse_mode="HTML", reply_markup=tg_keyboard, supports_streaming=True, request_timeout=300)
+                        video_note_file_id = message.video.file_id
                     return
-            await bot_client.bot.send_video_note(
-                chat_id, video_note=video_note_file_id, reply_markup=tg_keyboard, request_timeout=300,
-            )
+            if video_is_round:
+                await bot_client.bot.send_video_note(chat_id, video_note=video_note_file_id, reply_markup=tg_keyboard, request_timeout=300)
+            else:
+                await bot_client.bot.send_video(chat_id, video=video_note_file_id, caption=text or None,
+                    parse_mode="HTML", reply_markup=tg_keyboard, supports_streaming=True, request_timeout=300)
         elif image_bytes is not None:
             photo = photo_file_id or BufferedInputFile(image_bytes, filename=image_filename)
             message = await bot_client.bot.send_photo(
@@ -432,6 +440,8 @@ async def schedule_broadcast(
     video_note_bytes, video_note_filename = await parse_video_note_input(
         message_type, video_note, image, send_tg, send_vk, text
     )
+    if message_type == "video" and telegram_text_length(text) > MAX_PHOTO_CAPTION_LENGTH:
+        raise HTTPException(422, "Подпись к видео не может быть длиннее 1024 символов без HTML-разметки")
     button_list = _parse_broadcast_buttons(buttons, send_vk)
     text, tag_id_value, send_tg, send_vk, image_bytes, image_filename = await _parse_broadcast_input(
         text, tag_id, send_tg, send_vk, image, allow_empty_text=video_note_bytes is not None
@@ -451,11 +461,11 @@ async def schedule_broadcast(
         await conn.execute(
             """
             INSERT INTO scheduled_broadcasts
-                (id, text, tag_id, send_tg, send_vk, image_bytes, image_filename, scheduled_at, buttons, video_note_bytes, video_note_filename)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11)
+                (id, text, tag_id, send_tg, send_vk, image_bytes, image_filename, scheduled_at, buttons, video_note_bytes, video_note_filename, video_is_round)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12)
             """,
             broadcast_id, text, tag_id_value, send_tg, send_vk, image_bytes, image_filename, scheduled_at_value,
-            json.dumps(button_list, ensure_ascii=False), video_note_bytes, video_note_filename,
+            json.dumps(button_list, ensure_ascii=False), video_note_bytes, video_note_filename, message_type != "video",
         )
 
     return {"id": str(broadcast_id)}
@@ -467,7 +477,7 @@ async def list_scheduled_broadcasts():
         rows = await conn.fetch(
             """
             SELECT sb.id, sb.text, sb.tag_id, t.name AS tag_name, sb.send_tg, sb.send_vk,
-                   sb.scheduled_at, sb.status, sb.total, sb.sent, sb.blocked, sb.failed, sb.created_at, sb.video_note_filename
+                   sb.scheduled_at, sb.status, sb.total, sb.sent, sb.blocked, sb.failed, sb.created_at, sb.video_note_filename, sb.video_is_round
             FROM scheduled_broadcasts sb
             LEFT JOIN tags t ON t.id = sb.tag_id
             WHERE sb.status IN ('pending', 'sending')
@@ -519,7 +529,7 @@ async def check_due_broadcasts() -> None:
 async def _send_scheduled_broadcast(broadcast_id: uuid.UUID) -> None:
     async with database.DB_POOL.acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT text, tag_id, send_tg, send_vk, image_bytes, image_filename, buttons, video_note_bytes, video_note_filename "
+            "SELECT text, tag_id, send_tg, send_vk, image_bytes, image_filename, buttons, video_note_bytes, video_note_filename, video_is_round "
             "FROM scheduled_broadcasts WHERE id = $1",
             broadcast_id,
         )
@@ -549,5 +559,5 @@ async def _send_scheduled_broadcast(broadcast_id: uuid.UUID) -> None:
         buttons = json.loads(buttons)
     await _run_broadcast(
         recipients, row["text"], row["image_bytes"], row["image_filename"], on_progress, on_done,
-        buttons=buttons, video_note_bytes=row["video_note_bytes"], video_note_filename=row["video_note_filename"],
+        buttons=buttons, video_note_bytes=row["video_note_bytes"], video_note_filename=row["video_note_filename"], video_is_round=row.get("video_is_round", True),
     )

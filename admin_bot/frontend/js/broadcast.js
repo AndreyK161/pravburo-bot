@@ -259,16 +259,24 @@ let videoError = "";
 
 function updateBroadcastType() {
   const circle = broadcastType.value === "video_note";
+  const hasVideo = broadcastType.value !== "message";
   document.getElementById("broadcastTextSection").classList.toggle("hidden", circle);
-  document.getElementById("broadcastImageSection").classList.toggle("hidden", circle);
-  document.getElementById("broadcastVideoSection").classList.toggle("hidden", !circle);
+  document.getElementById("broadcastImageSection").classList.toggle("hidden", hasVideo);
+  document.getElementById("broadcastVideoSection").classList.toggle("hidden", !hasVideo);
   for (const id of ["broadcastSendTg", "broadcastSendVk"]) {
     const toggle = document.getElementById(id);
-    toggle.disabled = circle;
-    if (circle) toggle.dataset.platformToggle = id === "broadcastSendTg" ? "true" : "false";
-    toggle.classList.toggle("opacity-50", circle);
+    toggle.disabled = hasVideo;
+    if (hasVideo) toggle.dataset.platformToggle = id === "broadcastSendTg" ? "true" : "false";
+    toggle.classList.toggle("opacity-50", hasVideo);
   }
-  if (!circle) broadcastVideoPreview.pause();
+  if (!hasVideo) broadcastVideoPreview.pause();
+  broadcastVideoPreview.style.borderRadius = circle ? "50%" : "12px";
+  broadcastVideoPreview.style.objectFit = circle ? "cover" : "contain";
+  document.getElementById("broadcastVideoLabel").textContent = circle ? "Видео для кружка:" : "Видео:";
+  document.getElementById("broadcastVideoHint").textContent = circle
+    ? "Квадратный MP4, до 60 секунд и 50 МБ. Telegram покажет его кружком, без подписи. Важные детали держите ближе к центру."
+    : "MP4 (H.264, звук AAC или без звука), до 50 МБ. Подходит вертикальное и горизонтальное видео. Текст выше станет подписью — до 1024 символов. Ограничения в 60 секунд нет.";
+  if (broadcastVideoPreview.readyState >= 1) refreshVideoMetadata();
 }
 broadcastType.addEventListener("change", updateBroadcastType);
 
@@ -294,19 +302,21 @@ broadcastVideo.addEventListener("change", () => {
   broadcastVideoPreview.src = videoUrl;
   broadcastVideoPreview.classList.remove("hidden");
 });
-broadcastVideoPreview.addEventListener("loadedmetadata", () => {
+function refreshVideoMetadata() {
   if (!videoUrl) return;
   const {videoWidth: width, videoHeight: height, duration} = broadcastVideoPreview;
-  videoReady = width > 0 && width === height && Number.isFinite(duration) && duration > 0 && duration <= 60.001;
-  videoError = videoReady ? "" : "Нужно квадратное видео до 60 секунд. Экспортируйте его из Круг Студии.";
+  const circle = broadcastType.value === "video_note";
+  videoReady = width > 0 && height > 0 && Number.isFinite(duration) && duration > 0 && (!circle || (width === height && duration <= 60.001));
+  videoError = videoReady ? "" : "Нужно квадратное видео до 60 секунд. Экспортируйте его из Luma.";
   broadcastVideoStatus.textContent = videoReady
     ? `${width} × ${height} · ${duration.toFixed(1)} сек. · ${(broadcastVideo.files[0].size / 1_000_000).toFixed(1)} МБ. Формат дополнительно проверится перед отправкой.`
     : videoError;
-});
+}
+broadcastVideoPreview.addEventListener("loadedmetadata", refreshVideoMetadata);
 broadcastVideoPreview.addEventListener("error", () => {
   if (!videoUrl) return;
   videoReady = false;
-  videoError = "Браузер не смог открыть видео. Экспортируйте MP4 (H.264) из Круг Студии.";
+  videoError = "Браузер не смог открыть видео. Экспортируйте MP4 (H.264) из Luma.";
   broadcastVideoStatus.textContent = videoError;
 });
 document.getElementById("broadcastTestTagBtn").addEventListener("click", () => {
@@ -318,8 +328,8 @@ document.getElementById("broadcastTestTagBtn").addEventListener("click", () => {
 });
 
 function broadcastValidationError(text) {
-  if (broadcastType.value === "video_note") {
-    if (!broadcastVideo.files[0]) return "Загрузите видео для кружка";
+  if (broadcastType.value !== "message") {
+    if (!broadcastVideo.files[0]) return "Загрузите видео";
     if (!videoReady) return videoError || "Дождитесь проверки видео";
     return "";
   }
@@ -332,12 +342,12 @@ function buildBroadcastFormData() {
   const tagId = document.getElementById("broadcastTag").value;
   const sendTg = isPlatformActive("broadcastSendTg");
   const sendVk = isPlatformActive("broadcastSendVk");
-  const imageFile = circle ? null : (broadcastImageInput.files[0] ?? null);
+  const imageFile = broadcastType.value !== "message" ? null : (broadcastImageInput.files[0] ?? null);
 
   const formData = new FormData();
   formData.append("text", text);
-  formData.append("message_type", circle ? "video_note" : "message");
-  if (circle && broadcastVideo.files[0]) formData.append("video_note", broadcastVideo.files[0]);
+  formData.append("message_type", broadcastType.value);
+  if (broadcastType.value !== "message" && broadcastVideo.files[0]) formData.append("video_note", broadcastVideo.files[0]);
   if (tagId) formData.append("tag_id", tagId);
   formData.append("send_tg", sendTg);
   formData.append("send_vk", sendVk);
@@ -512,7 +522,7 @@ export async function loadScheduledBroadcasts() {
       const when = new Date(item.scheduled_at).toLocaleString("ru-RU");
       const target = item.tag_name ? `Тег: ${escapeHtml(item.tag_name)}` : "Всем";
       const platforms = platformsLabelFor(item.send_tg, item.send_vk);
-      const preview = escapeHtml(item.video_note_filename ? `Кружок: ${item.video_note_filename}` : item.text).slice(0, 60);
+      const preview = escapeHtml(item.video_note_filename ? `${item.video_is_round === false ? "Видео" : "Кружок"}: ${item.video_note_filename}` : item.text).slice(0, 60);
       const statusLabel = STATUS_LABELS[item.status] ?? item.status;
       const progress = item.total != null ? ` (${item.sent + item.blocked + item.failed}/${item.total})` : "";
       const cancelBtn =

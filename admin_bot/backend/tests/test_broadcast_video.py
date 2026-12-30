@@ -111,8 +111,40 @@ class VideoBroadcastTests(unittest.IsolatedAsyncioTestCase):
                 scheduled_at=(datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
                 message_type="video_note", video_note=video,
             )
-        self.assertEqual(conn.execute.call_args.args[-2:], (b"video", "video-note.mp4"))
+        self.assertEqual(conn.execute.call_args.args[-3:], (b"video", "video-note.mp4", True))
         conn.fetchrow.return_value = dict(text="", tag_id=7, send_tg=True, send_vk=False, image_bytes=None, image_filename=None, buttons="[]", video_note_bytes=b"video", video_note_filename="video-note.mp4")
         with patch.object(broadcast.database, "DB_POOL", database_pool(conn)), patch.object(broadcast, "_fetch_recipients", AsyncMock(return_value=[("tg", 1, 11)])), patch.object(broadcast, "_run_broadcast", AsyncMock()) as run:
             await broadcast._send_scheduled_broadcast("id")
         self.assertEqual(run.call_args.kwargs["video_note_bytes"], b"video")
+
+    async def test_regular_video_accepts_wide_long_media_but_round_mode_rejects_it(self):
+        metadata = {'streams': [{'codec_type':'video','codec_name':'h264','width':1280,'height':720,'pix_fmt':'yuv420p'}], 'format':{'duration':'120','format_name':'mov,mp4'}}
+        process = SimpleNamespace(returncode=0, communicate=AsyncMock(return_value=(json.dumps(metadata).encode(), None)))
+        with patch.object(broadcast_video.asyncio, 'create_subprocess_exec', AsyncMock(return_value=process)):
+            data, filename = await broadcast_video.validate_video_note(UploadFile(io.BytesIO(b'video'), filename='wide.mp4'), round_video=False)
+            self.assertEqual((data,filename),(b'video','video.mp4'))
+            with self.assertRaises(HTTPException):
+                await broadcast_video.validate_video_note(UploadFile(io.BytesIO(b'video'), filename='wide.mp4'))
+
+    async def test_regular_video_delivery_keeps_caption_buttons_and_cached_file(self):
+        bot=AsyncMock()
+        bot.send_video.return_value=SimpleNamespace(video=SimpleNamespace(file_id='cached-video'))
+        with patch.object(broadcast.bot_client,'bot',bot), patch.object(broadcast,'BROADCAST_RATE_PER_SECOND',10000):
+            await broadcast._run_broadcast([('tg',1,11),('tg',2,22)],'<b>Подпись</b>',None,None,AsyncMock(),AsyncMock(),video_note_bytes=b'video',video_note_filename='video.mp4',video_is_round=False,buttons=[{'text':'Ссылка','url':'https://example.com'}])
+        self.assertEqual(bot.send_video.await_count,2)
+        first,last=bot.send_video.call_args_list
+        self.assertEqual(first.kwargs['video'].data,b'video')
+        self.assertEqual(last.kwargs['video'],'cached-video')
+        self.assertEqual(last.kwargs['caption'],'<b>Подпись</b>')
+        self.assertTrue(last.kwargs['supports_streaming'])
+        self.assertEqual(last.kwargs['reply_markup'].inline_keyboard[0][0].text,'Ссылка')
+        bot.send_video_note.assert_not_called()
+        bot.send_photo.assert_not_called()
+
+    async def test_regular_video_schedule_stores_type_and_caption_limit(self):
+        conn=AsyncMock()
+        with patch.object(broadcast.database,'DB_POOL',database_pool(conn)), patch.object(broadcast_video,'validate_video_note',AsyncMock(return_value=(b'video','video.mp4'))):
+            await broadcast.schedule_broadcast(text='Подпись',tag_id='',send_tg=True,send_vk=False,image=None,buttons='[]',scheduled_at=(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat(),message_type='video',video_note=SimpleNamespace(filename='video.mp4'))
+            self.assertEqual(conn.execute.call_args.args[-3:],(b'video','video.mp4',False))
+            with self.assertRaises(HTTPException):
+                await broadcast.start_broadcast(text='x'*1025,tag_id='',send_tg=True,send_vk=False,image=None,buttons='[]',message_type='video',video_note=SimpleNamespace(filename='video.mp4'))
